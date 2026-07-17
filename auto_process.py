@@ -13,10 +13,13 @@ Pipeline:
     1b. inter-track align                     (cross-correlation; the two mics are armed at
                                                slightly different times -> trim the late one)
     2. per-track effect chain                (compress / chorus / delay / reverb, each a percent knob)
-    3. mix the two tracks                    (per-track gain percent)
+    3. LUFS-match + balance, then mix        (--balance sets track2 loudness as %% of track1,
+                                               psychoacoustic dB; both then LUFS-matched to a
+                                               common working level before mixing)
     4. loudness-normalize the mix            (ffmpeg loudnorm, default -14 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
-    6. mux                                    (ffmpeg -c:v copy, replaces the camera audio)
+    6. mux                                    (ffmpeg -c:v copy, replaces the camera audio;
+                                               --gain dB output gain applied here, post-loudnorm)
 
 Every effect is a percent (0 = bypass, 100 = full). Global flags set both tracks;
 --t1-* / --t2-* override a single track. Track 1 / Track 2 = the two .wav files sorted
@@ -36,6 +39,7 @@ import tempfile
 
 import numpy as np
 import soundfile as sf
+import pyloudnorm as pyln
 from pedalboard import Pedalboard, Compressor, Chorus, Delay, Reverb, Gain
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v", ".mkv", ".avi")
@@ -75,6 +79,11 @@ def peak_normalize(audio, target_dbfs):
         return audio
     target_lin = 10.0 ** (target_dbfs / 20.0)
     return audio * (target_lin / peak)
+
+
+def lufs(audio, sr):
+    """Integrated loudness (BS.1770, LUFS). May be -inf for near-silent audio."""
+    return float(pyln.Meter(sr).integrated_loudness(audio.astype(np.float64)))
 
 
 def _mono(audio):
@@ -188,10 +197,12 @@ def main():
                         help=f"{name} amount %% for both tracks")
     # per-track overrides
     for t in (1, 2):
-        for name in ("reverb", "delay", "chorus", "compress", "gain"):
+        for name in ("reverb", "delay", "chorus", "compress"):
             ap.add_argument(f"--t{t}-{name}", type=float, default=None,
                             help=f"override {name} %% for track {t}")
-    ap.add_argument("--gain", type=float, default=100.0, help="per-track mix gain %% (both)")
+    ap.add_argument("--balance", type=float, default=100.0,
+                    help="track2 loudness as %% of track1 (LUFS-based, psychoacoustic; "
+                         "100=equal, 50=half as loud, >100=louder)")
 
     ap.add_argument("--dry", action="store_true",
                     help="disable ALL creative effects on both tracks (reverb/delay/chorus/compress); "
@@ -207,6 +218,9 @@ def main():
                     help="if detected inter-track offset exceeds this (s), warn and do NOT shift")
 
     ap.add_argument("--lufs", type=float, default=-14.0, help="target loudness (LUFS)")
+    ap.add_argument("--gain", type=float, default=0.0,
+                    help="output gain in dB applied to the final master AFTER loudnorm "
+                         "(0=unchanged; overrides the loudnorm target level)")
     ap.add_argument("--headroom-db", type=float, default=-3.0,
                     help="pre-effect peak-normalize target (dBFS)")
     ap.add_argument("--offset", type=float, default=None,
@@ -271,8 +285,8 @@ def main():
                 late = "track2" if lag > 0 else ("track1" if lag < 0 else "none")
                 print(f"track-align: {src} offset {off_s:+.3f}s -> trimmed {late} head")
 
-        # ---- 2-3: per-track effect chain, collect for mix ----
-        rendered = []
+        # ---- 2: per-track effect chain ----
+        wet1, wet2 = None, None
         for idx, audio in ((1, t1), (2, t2)):
             chain = build_chain(knob(idx, "reverb", args.reverb),
                                 knob(idx, "delay", args.delay),
@@ -280,20 +294,36 @@ def main():
                                 knob(idx, "compress", args.compress))
             wet = chain(audio, sr_out) if len(chain) else audio
             wet = to_stereo(wet)
-            g = knob(idx, "gain", args.gain) / 100.0
-            rendered.append((wet, g))
+            if idx == 1:
+                wet1 = wet
+            else:
+                wet2 = wet
             print(f"  track{idx}: reverb={knob(idx,'reverb',args.reverb):g} "
                   f"delay={knob(idx,'delay',args.delay):g} "
                   f"chorus={knob(idx,'chorus',args.chorus):g} "
-                  f"compress={knob(idx,'compress',args.compress):g} gain={g*100:g}%")
+                  f"compress={knob(idx,'compress',args.compress):g}")
 
-        # ---- 4: mix (align lengths, weighted sum, prevent clip) ----
-        n = max(len(w) for w, _ in rendered)
+        # ---- 3: LUFS-match both tracks to a common working level, then apply --balance ----
+        WORK_LUFS = -18.0
+        l1, l2 = lufs(wet1, sr_out), lufs(wet2, sr_out)
+        g1_db = 0.0 if not np.isfinite(l1) else (WORK_LUFS - l1)
+        g2_db = 0.0 if not np.isfinite(l2) else (WORK_LUFS - l2)
+        balance_db = 10.0 * np.log2(max(args.balance, 1e-6) / 100.0)
+        g2_db += balance_db
+        wet1 = wet1 * (10.0 ** (g1_db / 20.0))
+        wet2 = wet2 * (10.0 ** (g2_db / 20.0))
+        print(f"  track1: {l1:.1f} LUFS -> {g1_db:+.1f} dB")
+        print(f"  track2: {l2:.1f} LUFS -> {g2_db:+.1f} dB "
+              f"({balance_db:+.1f} dB balance, {args.balance:g}%)")
+
+        # ---- 4: mix (align lengths, sum, prevent clip) ----
+        rendered = (wet1, wet2)
+        n = max(len(w) for w in rendered)
         mix = np.zeros((n, 2), dtype=np.float32)
-        for wet, g in rendered:
+        for wet in rendered:
             buf = np.zeros((n, 2), dtype=np.float32)
             buf[:len(wet)] = wet
-            mix += buf * g
+            mix += buf
         peak = float(np.max(np.abs(mix)))
         if peak > 0.99:
             mix *= 0.99 / peak
@@ -324,14 +354,17 @@ def main():
             flag = "  [LOW CONFIDENCE]" if score < args.min_score else ""
             print(f"sync: auto offset {offset:+.3f}s (score {score:.1f}){flag}")
 
-        # ---- 6: mux (video copy, replace audio) ----
+        # ---- 6: mux (video copy, replace audio); --gain rides on the master here ----
         pre_in = []
         if offset >= 0:
             pre_in = ["-itsoffset", f"{offset}"]        # delay master
         else:
             pre_in = ["-ss", f"{-offset}"]              # mic started early -> trim
+        post = ["-af", f"volume={args.gain}dB"] if args.gain else []
+        if args.gain:
+            print(f"output gain: {args.gain:+.1f} dB")
         cmd = ["ffmpeg", "-y", "-i", video, *pre_in, "-i", master_loud,
-               "-map", "0:v:0", "-map", "1:a:0",
+               "-map", "0:v:0", "-map", "1:a:0", *post,
                "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
                "-shortest", out]
         run(cmd)

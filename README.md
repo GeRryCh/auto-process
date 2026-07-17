@@ -50,13 +50,13 @@ ffmpeg -version
 cd <this-project>
 python3 -m venv .venv
 ./.venv/bin/pip install --upgrade pip
-./.venv/bin/pip install pedalboard soundfile audio-offset-finder numpy
+./.venv/bin/pip install pedalboard soundfile audio-offset-finder numpy pyloudnorm
 ```
 
 Verify:
 
 ```bash
-./.venv/bin/python -c "import pedalboard, soundfile, numpy; \
+./.venv/bin/python -c "import pedalboard, soundfile, numpy, pyloudnorm; \
 from audio_offset_finder.audio_offset_finder import find_offset_between_files; print('ok')"
 ```
 
@@ -81,15 +81,14 @@ Point it at any directory that follows the input layout:
 | `--delay N`    | echo/delay mix              | 0  |
 | `--chorus N`   | chorus mix                  | 0  |
 | `--compress N` | compression amount (+makeup)| 30 |
-| `--gain N`     | track level in the mix      | 100 |
 
-Global flags hit **both** tracks. Override one track with `--t1-*` / `--t2-*`:
+Global flags hit **both** tracks. Override one track's effects with `--t1-*` / `--t2-*`
+(reverb/delay/chorus/compress only — level is set separately by `--balance`, below):
 
 ```bash
-# wet vocals on track 1, dry guitar on track 2, guitar quieter
+# wet vocals on track 1, dry guitar on track 2
 ./.venv/bin/python auto_process.py songs/wild-horses \
-    --t1-reverb 45 --t1-delay 20 \
-    --t2-reverb 8  --t2-gain 80
+    --t1-reverb 45 --t1-delay 20 --t2-reverb 8
 ```
 
 Preview the raw mix with **no** creative effects:
@@ -98,6 +97,35 @@ Preview the raw mix with **no** creative effects:
 ./.venv/bin/python auto_process.py songs/wild-horses --dry        # reverb/delay/chorus/compress all off
 ./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -14 LUFS pass
 ```
+
+## Balance — track2 loudness relative to track1
+
+`--gain` was a linear mix-level multiplier, but peak level ≠ perceived loudness — a track
+peak-normalized the same as another can still sound twice as loud. `--balance` instead measures
+each track's **integrated loudness (LUFS)** after effects, matches both to a common working
+level, then applies the requested offset:
+
+| flag | meaning |
+|------|---------|
+| `--balance N` | track2 loudness as **%** of track1, default `100` (equal). `80` → track2 ~20% quieter (perceptually), `50` → half as loud, `>100` → track2 louder. |
+
+The percent → dB mapping is psychoacoustic (`10·log2(balance/100)`), so the percent tracks
+how loud it *sounds*, not raw amplitude: `--balance 80` = −3.2 dB, `--balance 50` = −10 dB.
+
+```bash
+# main track (track1) up front, second track sits at 80% of its loudness
+./.venv/bin/python auto_process.py songs/wild-horses --compress 40 --balance 80
+```
+
+The log prints each track's measured LUFS and the dB actually applied, e.g.:
+```
+track1: -22.3 LUFS -> +4.3 dB
+track2: -32.5 LUFS -> +11.3 dB (-3.2 dB balance, 80%)
+```
+
+Want the loudness matching to *ride on* the compressor instead of a flat gain? Increase
+`--t2-compress` (or `--t1-compress`) — heavier compression narrows that track's dynamic range
+before the LUFS match, so quiet passages get pulled up without the loud passages moving as much.
 
 ## Track alignment (automatic)
 
@@ -128,6 +156,7 @@ the correlation peak is weak) or the true offset is larger than `--max-track-off
 | `--dry`             | disable all creative effects on both tracks (level-normalize + loudnorm still run) |
 | `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
 | `--lufs N`          | loudness target, default `-14` (Instagram/streaming) |
+| `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −14 target, may clip) |
 | `--headroom-db N`   | pre-effect peak-normalize target, default `-3` (rescues 32-bit float clipping) |
 | `--offset SEC`      | manual video-sync offset (+ delays audio); skips auto-detect |
 | `--no-sync`         | mux at zero offset |
