@@ -131,7 +131,7 @@ Preview the raw mix with **no** creative effects:
 
 ```bash
 ./.venv/bin/python auto_process.py songs/wild-horses --dry        # reverb/delay/chorus/compress all off
-./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -14 LUFS pass
+./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -12 LUFS pass
 ```
 
 ## Balance — track2 loudness relative to track1
@@ -194,8 +194,8 @@ the correlation peak is weak) or the true offset is larger than `--max-track-off
 | `--no-video`        | force audio-only WAV output even if a video is present |
 | `-o, --out FILE`    | output path (default `<base>_master.mp4` with video, `<base>_master.wav` without) |
 | `--dry`             | disable all creative effects on both tracks (level-normalize + loudnorm still run) |
-| `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
-| `--lufs N`          | loudness target, default `-14` (Instagram/streaming) |
+| `--no-loudnorm`     | skip the -12 LUFS loudness pass (keep the raw mix level) |
+| `--lufs N`          | loudness target, default `-12` (a bit hotter than the -14 streaming norm) |
 | `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −14 target, may clip) |
 | `--headroom-db N`   | pre-effect peak-normalize target, default `-3` (rescues 32-bit float clipping) |
 | `--offset SEC`      | manual video-sync offset (+ delays audio); skips auto-detect |

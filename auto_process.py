@@ -22,7 +22,7 @@ Pipeline:
     3. LUFS-match + balance, then mix        (--balance sets track2 loudness as %% of track1,
                                                psychoacoustic dB; both then LUFS-matched to a
                                                common working level before mixing)
-    4. loudness-normalize the mix            (ffmpeg loudnorm, default -14 LUFS)
+    4. loudness-normalize the mix            (ffmpeg loudnorm, default -12 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
     6. mux                                    (ffmpeg -c:v copy, replaces the camera audio;
                                                --gain dB output gain applied here, post-loudnorm)
@@ -235,7 +235,7 @@ def main():
                     help="disable ALL creative effects on both tracks (reverb/delay/chorus/compress); "
                          "level normalize + loudnorm still applied")
     ap.add_argument("--no-loudnorm", action="store_true",
-                    help="skip the -14 LUFS loudness pass (keep the raw mix level)")
+                    help="skip the -12 LUFS loudness pass (keep the raw mix level)")
 
     ap.add_argument("--no-track-align", action="store_true",
                     help="skip inter-track alignment (mix the two tracks at sample 0)")
