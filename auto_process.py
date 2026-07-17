@@ -72,6 +72,22 @@ def discover(song_dir):
     return videos, wavs
 
 
+def classify_tracks(wavs):
+    """Folder-mode ordering -> (primary, secondary, how).
+
+    If exactly one .wav is named *primary* and one *secondary* (case-insensitive, substring
+    of the stem), assign those roles explicitly. Otherwise fall back to filename sort
+    (first = primary), preserving old behavior.
+    """
+    def stem(w):
+        return os.path.splitext(os.path.basename(w))[0].lower()
+    prim = [w for w in wavs if "primary" in stem(w)]
+    sec = [w for w in wavs if "secondary" in stem(w)]
+    if len(prim) == 1 and len(sec) == 1 and prim[0] != sec[0]:
+        return prim[0], sec[0], "named primary/secondary"
+    return wavs[0], wavs[1], "sorted by filename (no primary/secondary names)"
+
+
 # ------------------------------------------------------------------ dsp helpers
 def peak_normalize(audio, target_dbfs):
     """Scale so the loudest sample sits at target_dbfs (rescues 32-bit float clipping)."""
@@ -261,7 +277,8 @@ def main():
         if len(wavs_d) != 2:
             sys.exit(f"error: expected exactly 2 .wav tracks in {song_dir}, found "
                      f"{len(wavs_d)}: {[os.path.basename(w) for w in wavs_d]}")
-        wav1, wav2 = wavs_d
+        wav1, wav2, how = classify_tracks(wavs_d)
+        print(f"track order: {how}")
     else:
         sys.exit("error: give a song_dir or --track1/--track2")
     for w in (wav1, wav2):

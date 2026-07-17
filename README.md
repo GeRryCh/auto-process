@@ -8,8 +8,10 @@ re-encoding the picture. **With no video the output is the mastered `.wav` only.
 Two ways to point it at inputs:
 
 - **Folder mode** — pass a **song directory**; it discovers the (up to 1) video + 2 `.wav`
-  files inside. Track 1 / Track 2 = the two `.wav` files **sorted by filename** (first =
-  primary/reference).
+  files inside. Roles come from the filenames: the `.wav` whose name contains **`primary`**
+  is the reference, the one containing **`secondary`** is scaled by `--balance` (case-insensitive,
+  e.g. `primary.wav` / `secondary.wav`, or `lead_primary.wav`). If those names aren't present,
+  it falls back to **filename sort** (first = primary). The run prints which rule was used.
 - **Explicit mode** — name inputs directly with `--track1` / `--track2` / `--video`
   (each overrides discovery). `--track1` is always the primary/reference. No directory needed.
 
