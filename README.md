@@ -1,29 +1,37 @@
 # auto_process — video + 2 tracks → synced, mastered clip
 
-Takes a **song directory** holding one video and two `.wav` tracks, aligns the two tracks
-to each other, applies per-track effects (each a percent knob), mixes, loudness-normalizes,
-waveform-syncs the mix to the video, and muxes — replacing the camera audio without
-re-encoding the picture.
+Takes two `.wav` tracks and (optionally) a video, aligns the two tracks to each other,
+applies per-track effects (each a percent knob), mixes, loudness-normalizes, and — when a
+video is given — waveform-syncs the mix to it and muxes, replacing the camera audio without
+re-encoding the picture. **With no video the output is the mastered `.wav` only.**
 
-The tool is **file-agnostic**: it discovers whatever 1 video + 2 `.wav` files are in the
-directory. No filenames are hardcoded. Track 1 / Track 2 = the two `.wav` files **sorted
-by filename**.
+Two ways to point it at inputs:
+
+- **Folder mode** — pass a **song directory**; it discovers the (up to 1) video + 2 `.wav`
+  files inside. Track 1 / Track 2 = the two `.wav` files **sorted by filename** (first =
+  primary/reference).
+- **Explicit mode** — name inputs directly with `--track1` / `--track2` / `--video`
+  (each overrides discovery). `--track1` is always the primary/reference. No directory needed.
+
+Video is optional in both modes: none in the folder, or `--no-video`, or explicit tracks
+without `--video` → audio-only `.wav` output.
 
 Built on the two design notes in `auto-process/`:
 - effects & normalize → [pedalboard](https://github.com/spotify/pedalboard) + ffmpeg `loudnorm`
 - waveform sync → [audio-offset-finder](https://github.com/adobe-research/audio-offset-finder) (BBC) cross-correlation + ffmpeg mux
 
-## Input layout (promised, always)
+## Input layout (folder mode)
 
 ```
 songs/<name>/
-    <anything>.MOV | .mp4      one video (its audio is the sync reference)
+    <anything>.MOV | .mp4      up to one video (its audio is the sync reference)
     <track A>.wav              32-bit float, mono or stereo
     <track B>.wav              32-bit float, mono or stereo
 ```
 
-Exactly **one** video (`.mov .mp4 .m4v .mkv .avi`) and **exactly two** `.wav` files must be
-present, or the tool exits with an error.
+Exactly **two** `.wav` files must be present. The video is **optional** — 0 or 1 (`.mov
+.mp4 .m4v .mkv .avi`); with 2+ videos, pick one via `--video`. In explicit mode
+(`--track1`/`--track2`) no directory is needed at all.
 
 ## 1. Install the environment (one time)
 
@@ -60,6 +68,19 @@ Verify:
 from audio_offset_finder.audio_offset_finder import find_offset_between_files; print('ok')"
 ```
 
+### Two ways to invoke the venv
+
+Every command below uses the **direct path** `./.venv/bin/python` — no activation needed,
+safe in scripts. Alternatively **activate** the env once and then just call `python`:
+
+```bash
+source .venv/bin/activate        # prompt shows (.venv); `python`/`pip` now = venv
+python auto_process.py songs/wild-horses
+deactivate                       # exit the env
+```
+
+Both run the same interpreter. Check with `which python` → should end in `.venv/bin/python`.
+
 ## 2. Run
 
 ```bash
@@ -72,6 +93,19 @@ Point it at any directory that follows the input layout:
 ```bash
 ./.venv/bin/python auto_process.py /path/to/any/song-dir -o /path/to/out.mp4
 ```
+
+**Explicit inputs** (no directory; `--track1` = primary/reference):
+
+```bash
+# with a video -> synced .mp4
+./.venv/bin/python auto_process.py \
+    --track1 lead.wav --track2 harmony.wav --video clip.mov -o out.mp4
+
+# no video -> mastered .wav only
+./.venv/bin/python auto_process.py --track1 lead.wav --track2 harmony.wav --balance 80
+```
+
+Force audio-only even when a folder has a video: add `--no-video`.
 
 ## Effect knobs — everything is a percent (0 = off, 100 = full)
 
@@ -152,7 +186,11 @@ the correlation peak is weak) or the true offset is larger than `--max-track-off
 
 | flag | meaning |
 |------|---------|
-| `-o, --out FILE`    | output path (default `<dir>/<dir>_master.mp4`) |
+| `--track1 FILE`     | primary/reference track (overrides folder discovery) |
+| `--track2 FILE`     | secondary track, scaled by `--balance` (overrides discovery) |
+| `--video FILE`      | video to sync+mux against (overrides discovery) |
+| `--no-video`        | force audio-only WAV output even if a video is present |
+| `-o, --out FILE`    | output path (default `<base>_master.mp4` with video, `<base>_master.wav` without) |
 | `--dry`             | disable all creative effects on both tracks (level-normalize + loudnorm still run) |
 | `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
 | `--lufs N`          | loudness target, default `-14` (Instagram/streaming) |

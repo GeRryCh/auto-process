@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""auto_process.py — turn one video + two audio tracks into a synced, effected clip.
+"""auto_process.py — turn a video + two audio tracks into a synced, effected clip.
 
-Promised input layout (a "song directory"):
+Inputs can come from a "song directory" (auto-discovered) OR be named explicitly with
+--track1 / --track2 / --video. Explicit flags override discovery. The video is OPTIONAL:
+with a video the output is a synced .mp4; with no video (none in the dir, or --no-video,
+or explicit tracks without --video) the output is the mastered .wav only.
 
     <song-dir>/
-        <name>.MOV | .mp4 | .mp4 ...   exactly one video (holds camera reference audio)
+        <name>.MOV | .mp4 ...          up to one video (holds camera reference audio)
         <track A>.wav                  32-bit float, mono or stereo
         <track B>.wav                  32-bit float, mono or stereo
+
+    # or explicit, no directory needed:
+    auto_process.py --track1 lead.wav --track2 harmony.wav [--video clip.mov]
 
 Pipeline:
     1. rescue-clip normalize each track      (32-bit float peaks > 0 dBFS are pulled back)
@@ -43,12 +49,13 @@ import pyloudnorm as pyln
 from pedalboard import Pedalboard, Compressor, Chorus, Delay, Reverb, Gain
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v", ".mkv", ".avi")
-OUTPUT_SUFFIX = "_master.mp4"   # tool's own outputs — never treated as inputs
+OUTPUT_SUFFIXES = ("_master.mp4", "_master.wav")   # tool's own outputs — never inputs
 
 
 # ------------------------------------------------------------------ discovery
 def discover(song_dir):
-    """Find exactly one video + two .wav tracks in song_dir."""
+    """Scan song_dir -> (videos, wavs) sorted lists. Counts are validated by the caller,
+    which may also override any of these with explicit --video / --track1 / --track2."""
     entries = sorted(os.listdir(song_dir))
     wavs, videos = [], []
     for e in entries:
@@ -56,19 +63,13 @@ def discover(song_dir):
         if not os.path.isfile(p):
             continue
         low = e.lower()
-        if low.endswith(OUTPUT_SUFFIX):   # skip a previous run's output
+        if low.endswith(OUTPUT_SUFFIXES):   # skip a previous run's output
             continue
         if low.endswith(".wav"):
             wavs.append(p)
         elif low.endswith(VIDEO_EXTS):
             videos.append(p)
-    if len(videos) != 1:
-        sys.exit(f"error: expected exactly 1 video in {song_dir}, found {len(videos)}: "
-                 f"{[os.path.basename(v) for v in videos]}")
-    if len(wavs) != 2:
-        sys.exit(f"error: expected exactly 2 .wav tracks in {song_dir}, found {len(wavs)}: "
-                 f"{[os.path.basename(w) for w in wavs]}")
-    return videos[0], wavs[0], wavs[1]
+    return videos, wavs
 
 
 # ------------------------------------------------------------------ dsp helpers
@@ -188,8 +189,18 @@ def main():
     ap = argparse.ArgumentParser(
         description="Sync + master a video with two audio tracks. Effects are percents (0=off,100=full).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    ap.add_argument("song_dir", help="directory holding 1 video + 2 .wav tracks")
-    ap.add_argument("-o", "--out", help="output mp4 (default <dir>/<dir>_master.mp4)")
+    ap.add_argument("song_dir", nargs="?",
+                    help="directory holding up to 1 video + 2 .wav tracks "
+                         "(optional if --track1/--track2 given)")
+    ap.add_argument("-o", "--out",
+                    help="output file (default <base>_master.mp4 with video, "
+                         "<base>_master.wav without)")
+    # explicit input selectors (override folder discovery)
+    ap.add_argument("--track1", help="primary/reference track (overrides discovery)")
+    ap.add_argument("--track2", help="secondary track, scaled by --balance (overrides discovery)")
+    ap.add_argument("--video", help="video file to sync+mux against (overrides discovery)")
+    ap.add_argument("--no-video", action="store_true",
+                    help="force audio-only output (WAV) even if a video is present")
 
     # global effect knobs (apply to both tracks unless overridden)
     for name, default in (("reverb", 25), ("delay", 0), ("chorus", 0), ("compress", 30)):
@@ -231,16 +242,57 @@ def main():
     ap.add_argument("--keep-temp", action="store_true", help="keep intermediate wavs")
     args = ap.parse_args()
 
-    song_dir = os.path.abspath(args.song_dir)
-    if not os.path.isdir(song_dir):
-        sys.exit(f"error: not a directory: {song_dir}")
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             sys.exit(f"error: {tool} not found on PATH")
 
-    video, wav1, wav2 = discover(song_dir)
-    out = args.out or os.path.join(song_dir, os.path.basename(song_dir) + "_master.mp4")
-    print(f"video : {os.path.basename(video)}")
+    song_dir = os.path.abspath(args.song_dir) if args.song_dir else None
+    if song_dir and not os.path.isdir(song_dir):
+        sys.exit(f"error: not a directory: {song_dir}")
+
+    videos_d, wavs_d = (discover(song_dir) if song_dir else ([], []))
+
+    # ---- resolve the two tracks (explicit --track1/--track2 override discovery) ----
+    if args.track1 or args.track2:
+        if not (args.track1 and args.track2):
+            sys.exit("error: --track1 and --track2 must both be given")
+        wav1, wav2 = os.path.abspath(args.track1), os.path.abspath(args.track2)
+    elif song_dir:
+        if len(wavs_d) != 2:
+            sys.exit(f"error: expected exactly 2 .wav tracks in {song_dir}, found "
+                     f"{len(wavs_d)}: {[os.path.basename(w) for w in wavs_d]}")
+        wav1, wav2 = wavs_d
+    else:
+        sys.exit("error: give a song_dir or --track1/--track2")
+    for w in (wav1, wav2):
+        if not os.path.isfile(w):
+            sys.exit(f"error: track not found: {w}")
+
+    # ---- resolve the video (optional; none => audio-only WAV output) ----
+    if args.no_video:
+        video = None
+    elif args.video:
+        video = os.path.abspath(args.video)
+        if not os.path.isfile(video):
+            sys.exit(f"error: video not found: {video}")
+    elif song_dir:
+        if len(videos_d) > 1:
+            sys.exit(f"error: {len(videos_d)} videos in {song_dir}; pass --video to pick one: "
+                     f"{[os.path.basename(v) for v in videos_d]}")
+        video = videos_d[0] if videos_d else None
+    else:
+        video = None
+
+    # ---- output path (mp4 with video, wav without) ----
+    if song_dir:
+        base_dir, base_name = song_dir, os.path.basename(song_dir)
+    else:
+        base_dir = os.path.dirname(wav1) or "."
+        base_name = os.path.splitext(os.path.basename(wav1))[0]
+    ext = "_master.mp4" if video else "_master.wav"
+    out = args.out or os.path.join(base_dir, base_name + ext)
+
+    print(f"video : {os.path.basename(video) if video else '(none — audio-only WAV)'}")
     print(f"track1: {os.path.basename(wav1)}")
     print(f"track2: {os.path.basename(wav2)}")
 
@@ -342,33 +394,40 @@ def main():
                  "-ar", str(sr_out), "-c:a", "pcm_s24le", master_loud])
             print(f"loudness-normalized to {args.lufs} LUFS")
 
-        # ---- 5: sync ----
-        if args.no_sync:
-            offset = 0.0
-            print("sync: skipped (--no-sync)")
-        elif args.offset is not None:
-            offset = args.offset
-            print(f"sync: manual offset {offset:+.3f}s")
-        else:
-            offset, score = find_sync_offset(video, master_loud, tmp)
-            flag = "  [LOW CONFIDENCE]" if score < args.min_score else ""
-            print(f"sync: auto offset {offset:+.3f}s (score {score:.1f}){flag}")
-
-        # ---- 6: mux (video copy, replace audio); --gain rides on the master here ----
-        pre_in = []
-        if offset >= 0:
-            pre_in = ["-itsoffset", f"{offset}"]        # delay master
-        else:
-            pre_in = ["-ss", f"{-offset}"]              # mic started early -> trim
+        # --gain rides on the final encode below (both branches)
         post = ["-af", f"volume={args.gain}dB"] if args.gain else []
         if args.gain:
             print(f"output gain: {args.gain:+.1f} dB")
-        cmd = ["ffmpeg", "-y", "-i", video, *pre_in, "-i", master_loud,
-               "-map", "0:v:0", "-map", "1:a:0", *post,
-               "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
-               "-shortest", out]
-        run(cmd)
-        print(f"\nDONE -> {out}")
+
+        if video is None:
+            # ---- audio-only: no sync/mux, write the mastered WAV ----
+            run(["ffmpeg", "-y", "-i", master_loud, *post,
+                 "-ar", str(sr_out), "-c:a", "pcm_s24le", out])
+            print(f"\nDONE (audio only) -> {out}")
+        else:
+            # ---- 5: sync ----
+            if args.no_sync:
+                offset = 0.0
+                print("sync: skipped (--no-sync)")
+            elif args.offset is not None:
+                offset = args.offset
+                print(f"sync: manual offset {offset:+.3f}s")
+            else:
+                offset, score = find_sync_offset(video, master_loud, tmp)
+                flag = "  [LOW CONFIDENCE]" if score < args.min_score else ""
+                print(f"sync: auto offset {offset:+.3f}s (score {score:.1f}){flag}")
+
+            # ---- 6: mux (video copy, replace audio) ----
+            if offset >= 0:
+                pre_in = ["-itsoffset", f"{offset}"]        # delay master
+            else:
+                pre_in = ["-ss", f"{-offset}"]              # mic started early -> trim
+            cmd = ["ffmpeg", "-y", "-i", video, *pre_in, "-i", master_loud,
+                   "-map", "0:v:0", "-map", "1:a:0", *post,
+                   "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+                   "-shortest", out]
+            run(cmd)
+            print(f"\nDONE -> {out}")
     finally:
         if not args.keep_temp:
             shutil.rmtree(tmp, ignore_errors=True)
