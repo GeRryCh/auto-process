@@ -1,0 +1,15 @@
+# Python virtual environment
+.venv/
+__pycache__/
+*.pyc
+
+# OS junk
+.DS_Store
+
+# tool-generated outputs (regenerable from source tracks)
+*_master.mp4
+autoproc_*/
+
+# Google Drive sync artifacts
+.tmp.driveupload/
+.tmp.drivedownload/
