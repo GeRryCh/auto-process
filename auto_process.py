@@ -244,7 +244,7 @@ def main():
     ap.add_argument("--max-track-offset", type=float, default=2.0,
                     help="if detected inter-track offset exceeds this (s), warn and do NOT shift")
 
-    ap.add_argument("--lufs", type=float, default=-14.0, help="target loudness (LUFS)")
+    ap.add_argument("--lufs", type=float, default=-12.0, help="target loudness (LUFS)")
     ap.add_argument("--gain", type=float, default=0.0,
                     help="output gain in dB applied to the final master AFTER loudnorm "
                          "(0=unchanged; overrides the loudnorm target level)")
