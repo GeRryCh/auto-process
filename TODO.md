@@ -1,3 +1,5 @@
 - [x] recieve video cut times (start/end) + generate video and audio (fade in/out) transitions near those timings.
 - [x] Do not rewrite output but always save as an additional output; use `sgpt` to come up w/ suffix name based on audio-configurations.
 - [x] Create JSON configuration alternative for more convenient alternations especially for track related configuration. Reference eq-presets 
+- [ ] Drop -tx-* commande arguments support. Now configurable only from json configuration file.
+- [ ] Support multiple tracks: instead track1, track2 - an array of tracks. introduce `primary: bool` track param. Move `balance` to be a track param either - all related to a track mark w/ primary; auto-detection(folder)-mode: stop looking for primary/secondary. add `name` track param pointing to a particular track to process (path).
