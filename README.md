@@ -123,10 +123,10 @@ Force audio-only even when a folder has a video: add `--no-video`.
 
 | flag | effect | default |
 |------|--------|---------|
-| `--reverb N`   | reverb wet/dry mix          | 25 |
-| `--delay N`    | echo/delay mix              | 0  |
-| `--chorus N`   | chorus mix                  | 0  |
-| `--compress N` | compression amount (+makeup)| 30 |
+| `--reverb N`   | reverb wet/dry mix          | 0 |
+| `--delay N`    | echo/delay mix              | 0 |
+| `--chorus N`   | chorus mix                  | 0 |
+| `--compress N` | compression amount (+makeup)| 0 |
 
 Global flags hit **every** track. Override one track's effects from a config file's
 `tracks[]` entry (reverb/delay/chorus/compress — level is set separately by `balance`, below):

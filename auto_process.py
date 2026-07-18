@@ -415,7 +415,7 @@ def config_slug(args, tracks):
     Per-track tokens are keyed by 1-based track index (t2bal90, t1eq-guitar-lead).
     No network/API call -- always available, used as the --suffix sgpt fallback too."""
     parts = []
-    for name, default in (("reverb", 25.0), ("delay", 0.0), ("chorus", 0.0), ("compress", 30.0)):
+    for name, default in (("reverb", 0.0), ("delay", 0.0), ("chorus", 0.0), ("compress", 0.0)):
         v = getattr(args, name)
         if v != default:
             parts.append(f"{name[:3]}{_fmt_num(v)}")
@@ -750,7 +750,7 @@ def main():
                     help="force audio-only output (WAV) even if a video is present")
 
     # global effect knobs (apply to every track unless a config tracks[] entry overrides it)
-    for name, default in (("reverb", 25), ("delay", 0), ("chorus", 0), ("compress", 30)):
+    for name, default in (("reverb", 0), ("delay", 0), ("chorus", 0), ("compress", 0)):
         ap.add_argument(f"--{name}", type=float, default=default,
                         help=f"{name} amount %% for every track")
     ap.add_argument("--no-eq", action="store_true",

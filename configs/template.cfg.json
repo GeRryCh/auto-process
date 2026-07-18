@@ -1,9 +1,9 @@
 {
   "_comment": "Neutral processing config: every global knob at its built-in default, so this file is inert (empty output slug, output identical to a plain run). Copy it, change what you need. Use via `--config <name>` (resolved against configs/, .cfg.json optional) or `--config <path>`; or drop a copy named `autoproc.json` into a song folder to have it auto-loaded. Explicit CLI flags always win over the config. The top-level `name` sets the output BASENAME (<name>_master...), overriding the folder/track-derived name (leave it out to keep the derived name; --name / -o still override). Booleans (no_eq/dry/no_loudnorm/no_track_align/no_sync) are one-way: setting true here cannot be undone from the CLI. cut_start/cut_end take seconds (10) or a clock string ([hh:]mm:ss like \"0:05\" or \"1:02:03\"). This config sets NO input/output paths and no --keep-temp; give the song_dir on the CLI.",
-  "reverb": 25,
+  "reverb": 0,
   "delay": 0,
   "chorus": 0,
-  "compress": 30,
+  "compress": 0,
   "no_eq": false,
   "dry": false,
   "no_loudnorm": false,
