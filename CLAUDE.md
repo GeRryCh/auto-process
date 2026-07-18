@@ -42,7 +42,8 @@ comments) run in this fixed order, and several correctness properties depend on 
    the old two-track trim for N=2). The mics arm at slightly different times; mixing at sample 0
    causes slapback.
 3. **per-track effect chain** (`build_chain`): **EQ preset filters first**, then compress/chorus/
-   delay/reverb.
+   delay/reverb. These are the **per-track** knobs only (`knob(spec, name)`, absent → 0). They do
+   **not** inherit the global flags — the globals are a separate master-bus stage (6b).
 4. **LUFS-match + per-track `balance`**: every track measured (`lufs()`, BS.1770 via pyloudnorm),
    pulled to a common `WORK_LUFS`; the primary stays there, each non-primary is offset by its own
    `balance` (percent of the primary's loudness; percent→dB is psychoacoustic, `10·log2(balance/100)`).
@@ -50,10 +51,17 @@ comments) run in this fixed order, and several correctness properties depend on 
 6. **video sync** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists. Runs on
    the **pre-loudnorm** mix (cross-correlation is level-independent) so the cut can be taken on the
    camera clock *before* loudnorm.
+6b. **global master-bus FX** (`build_chain(args.reverb, args.delay, args.chorus, args.compress)`):
+   the global creative knobs applied **once** to the mixed sum — a real bus stage, not a per-track
+   default. Runs on the already-carved region (stage 7's `slice_pad` output when cutting), i.e.
+   **after** the cut and **after** video sync (stage 6), so time-based FX (delay/reverb) can't smear
+   the cross-correlation offset; **before** loudnorm so the target lands on the fully-effected clip.
+   `--dry` zeroes all four. Skipped (no re-write) when every global knob is 0.
 7. **cut + loudnorm** (order matters): when cutting, `slice_pad` carves the kept region out of the
-   mix on its OWN clock (camera `t` → master `t − offset`, both offset signs), THEN `loudnorm_wav`
-   normalizes **just that region** — two-pass linear for cuts (`two_pass=cutting`), single-pass
-   dynamic for the full master. `--gain` dB then rides the final encode (post-loudnorm).
+   mix on its OWN clock (camera `t` → master `t − offset`, both offset signs), the global bus FX
+   (6b) is applied to that region, THEN `loudnorm_wav` normalizes **just that region** — two-pass
+   linear for cuts (`two_pass=cutting`), single-pass dynamic for the full master. `--gain` dB then
+   rides the final encode (post-loudnorm).
 8. **final encode + fade** (`fade_af_vf`): fades on the OUTPUT clock (output starts at 0 → fade-in
    `st=0`, fade-out `st=out_dur−fade`). Cutting: audio is pre-cut (starts 0), video is frame-accurate
    **input**-seek (`-ss eff_start -i video … -t out_dur`), both aligned from 0. No cut: full master
@@ -66,6 +74,10 @@ comments) run in this fixed order, and several correctness properties depend on 
   its own content — not the whole take. Don't move loudnorm before the cut (that was the old bug: a
   quiet section came out several dB under target). Cuts use **two-pass linear** to hit the number;
   peak-limited passages still cap at the −1 dBTP ceiling (a physical limit, documented in README).
+- **Global bus FX (6b) runs AFTER video sync, never before.** Global `delay`/`reverb` time-shift and
+  smear the mix; running them before `find_sync_offset` (stage 6) would corrupt the camera offset.
+  Keep 6b after sync and after the cut, before loudnorm. Don't fold the globals back into the
+  per-track chain (stage 3) — that was the pre-line-9 shape where globals were per-track defaults.
 - `--gain` is applied at the final encode (stage 8), after loudnorm — it deliberately can push past
   the −1 dBTP ceiling and clip; that's the "make it louder than the target" escape hatch. It is
   appended to the **same** `-af` chain as the fade filters (`fade_af_vf`) — never emit a second
@@ -148,8 +160,10 @@ Per-track validation is `_cfg_track()`: keys `name`/`primary`/`balance`/`reverb`
   the new defaults and any flag actually passed on the CLI overrides them. Don't collapse this into a
   `parse_known_args()` pre-parser — `song_dir` is **positional**, so a partial pre-parser mis-binds it.
   The full grammar, parsed twice, binds correctly; all `type=` callables are pure so re-parsing is safe.
-  Per-track knobs have **no CLI flag** — a config `tracks[]` entry always overrides the global for
-  that track (via `knob(spec, name, glob)`), so a per-track value beats even a CLI global flag.
+  Per-track knobs have **no CLI flag** and are **independent** of the globals: `knob(spec, name)`
+  reads a track's own `reverb`/`delay`/`chorus`/`compress` (absent → 0, no inheritance). The global
+  flags do **not** set a track's channel effect — they feed the master-bus stage (6b) instead. So a
+  global flag and a per-track knob stack (channel FX + bus FX), they don't override each other.
 - **Auto-discovery**: in folder mode, `<song_dir>/autoproc.json` is loaded automatically (the
   `CONFIG_AUTONAME` constant). Explicit `--config` wins over it. `discover()` never sees this file
   (it only globs `.wav`/video extensions).

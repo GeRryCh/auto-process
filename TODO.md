@@ -5,7 +5,8 @@
 - [x] Support multiple tracks: instead track1, track2 - an array of tracks. introduce `primary: bool` track param. Move `balance` to be a track param either - all related to a track mark w/ primary; auto-detection(folder)-mode: stop looking for primary/secondary. add `name` track param pointing to a particular track to process (path).
 - [x] Make sure all global sound process arguments (reverb/chorus etc.) default to 0.
 - [x] Generate an .md table w/ all possible values/spans for audio/config params.
-- [ ] Use issue researcher; I use Lavalier II w/ RODE Wireless Pro. Generate 2 new eq-presets for acuostic guitar and vocals.
+- [x] Use issue researcher; I use Lavalier II w/ RODE Wireless Pro. Generate 2 new eq-presets for acuostic guitar and vocals.
+- [x] Make sure all global sound process arguments are applied after p/ track audio arguments.
 - [ ] Refactor:
     - initialize a python app. 
     - split to logical files (audio/video processing) put into an appropriate src folder. 

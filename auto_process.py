@@ -32,6 +32,10 @@ Pipeline:
                                                runs AFTER the effect chain, per-track EQ boosts/cuts
                                                are auto-compensated in level — EQ freely without
                                                disturbing balance)
+    3b. global master-bus FX                  (the global compress/chorus/delay/reverb knobs applied
+                                               ONCE to the mixed sum — a real bus stage, not a per-track
+                                               default. Runs AFTER the cut and AFTER the video sync so
+                                               time-based FX can't smear the offset; before loudnorm)
     4. loudness-normalize the mix            (ffmpeg loudnorm, default -14 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
     6. mux                                    (ffmpeg, replaces the camera audio; -c:v copy
@@ -44,9 +48,11 @@ Pipeline:
                                                never subtract the sync offset. No video: times are
                                                on the master-audio timeline, WAV trimmed + afaded)
 
-Every effect is a percent (0 = bypass, 100 = full). Global flags set every track;
-a config's per-track `tracks[]` entry overrides one track. Track order = config-array
-order first, then any remaining .wav files sorted by filename.
+Every effect is a percent (0 = bypass, 100 = full). The global compress/chorus/delay/
+reverb flags are a master-bus stage on the mixed sum (stage 3b); a config's per-track
+`tracks[]` entry adds that effect on that one track's channel (absent => 0, it does NOT
+inherit the global). Track order = config-array order first, then any remaining .wav
+files sorted by filename.
 
 Refs (see auto-process/*.md):
   * effects & normalize  -> pedalboard (Spotify) + ffmpeg loudnorm
@@ -892,11 +898,12 @@ def main():
         tag = " [primary]" if tr["primary"] else ""
         print(f"track{tr['idx']}: {os.path.basename(tr['path'])}{tag}")
 
-    def knob(spec, name, glob):
+    def knob(spec, name):
+        # per-track creative knob: absent => 0 (does NOT inherit the global —
+        # globals are a separate master-bus stage, applied to the mix in stage 6b).
         if args.dry and name in ("reverb", "delay", "chorus", "compress"):
             return 0.0                       # --dry forces every creative effect off
-        v = spec.get(name)
-        return glob if v is None else v
+        return spec.get(name, 0.0)
 
     if args.dry:
         print("effects: DRY (all creative effects disabled)")
@@ -928,18 +935,18 @@ def main():
             else:
                 eq_filters = ()
                 eq_note = "none (--no-eq)" if (preset and args.no_eq) else "none"
-            chain = build_chain(knob(spec, "reverb", args.reverb),
-                                knob(spec, "delay", args.delay),
-                                knob(spec, "chorus", args.chorus),
-                                knob(spec, "compress", args.compress),
+            chain = build_chain(knob(spec, "reverb"),
+                                knob(spec, "delay"),
+                                knob(spec, "chorus"),
+                                knob(spec, "compress"),
                                 eq_filters=eq_filters)
             wet = chain(tr["audio"], sr_out) if len(chain) else tr["audio"]
             tr["wet"] = to_stereo(wet)
             print(f"  track{tr['idx']}: eq={eq_note} "
-                  f"reverb={knob(spec,'reverb',args.reverb):g} "
-                  f"delay={knob(spec,'delay',args.delay):g} "
-                  f"chorus={knob(spec,'chorus',args.chorus):g} "
-                  f"compress={knob(spec,'compress',args.compress):g}")
+                  f"reverb={knob(spec,'reverb'):g} "
+                  f"delay={knob(spec,'delay'):g} "
+                  f"chorus={knob(spec,'chorus'):g} "
+                  f"compress={knob(spec,'compress'):g}")
 
         # ---- 3: LUFS-match every track to a common working level, then apply per-track balance ----
         WORK_LUFS = -18.0
@@ -1014,9 +1021,28 @@ def main():
         # t maps to master (t - offset) for both offset signs. ----
         if cutting:
             m_off = offset if video is not None else 0.0
-            mix_cut = slice_pad(mix, eff_start - m_off, eff_end - m_off, sr_out)
-            master_src = os.path.join(tmp, "master_cut.wav")
-            sf.write(master_src, mix_cut, sr_out, subtype="PCM_24")
+            region = slice_pad(mix, eff_start - m_off, eff_end - m_off, sr_out)
+        else:
+            region = mix
+
+        # ---- 6b: global master-bus effects — applied ONCE to the mixed sum, AFTER
+        # every per-track effect + the cut, but only now (post-sync) so time-based FX
+        # (delay/reverb) can't smear the cross-correlation offset; before loudnorm so
+        # the target lands on the fully-effected clip. --dry disables all four. ----
+        g = (0.0, 0.0, 0.0, 0.0) if args.dry \
+            else (args.reverb, args.delay, args.chorus, args.compress)
+        gchain = build_chain(*g)
+        if len(gchain):
+            region = to_stereo(gchain(region, sr_out))
+            gpeak = float(np.max(np.abs(region)))
+            if gpeak > 0.99:
+                region *= 0.99 / gpeak
+            print(f"global bus FX: reverb={g[0]:g} delay={g[1]:g} "
+                  f"chorus={g[2]:g} compress={g[3]:g}")
+
+        if cutting or len(gchain):
+            master_src = os.path.join(tmp, "master_src.wav")
+            sf.write(master_src, region, sr_out, subtype="PCM_24")
         else:
             master_src = master_wav
 

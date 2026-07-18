@@ -131,14 +131,19 @@ Force audio-only even when a folder has a video: add `--no-video`.
 > Full parameter reference — every flag, config key, and per-track key with type, span,
 > default, and percent→plugin mapping — is in [PARAMETERS.md](PARAMETERS.md).
 
-Global flags hit **every** track. Override one track's effects from a config file's
-`tracks[]` entry (reverb/delay/chorus/compress — level is set separately by `balance`, below):
+Global flags are a **master-bus** effect: applied **once** to the finished mix (after every
+per-track effect, the cut, and the video sync; before loudnorm). For an effect on a single
+track's channel, set the same key in that track's config `tracks[]` entry — those are
+**independent** of the globals (absent → 0, no inheritance; they stack, they don't override).
+Level is set separately by `balance` (below):
 
 ```bash
 # autoproc.json: {"tracks": [
 #   {"name": "vocals.wav", "primary": true, "reverb": 45, "delay": 20},
 #   {"name": "guitar.wav", "reverb": 8}]}
-./.venv/bin/python auto_process.py songs/wild-horses    # wet vocals on track 1, dry guitar on track 2
+./.venv/bin/python auto_process.py songs/wild-horses    # wet vocals on track 1, drier guitar on track 2
+# + a touch of glue reverb on the whole mix:
+./.venv/bin/python auto_process.py songs/wild-horses --reverb 12
 ```
 
 Preview the raw mix with **no** creative effects:
@@ -242,14 +247,16 @@ Copy `configs/template.cfg.json` (every knob at its default, fully commented) as
 }
 ```
 
-A config may set any of these keys (each maps to the same-named flag): global effects
-`reverb delay chorus compress`, `no_eq dry no_loudnorm lufs gain headroom_db`,
+A config may set any of these keys (each maps to the same-named flag): global bus effects
+`reverb delay chorus compress` (a master-bus stage on the mixed sum, applied after every
+per-track effect + the cut, before loudnorm), `no_eq dry no_loudnorm lufs gain headroom_db`,
 `no_track_align track_offset max_track_offset`, `offset no_sync min_score`,
 `cut_start cut_end fade`, and `suffix`. The **`tracks`** array holds one object per track,
 each optionally with `name` (a `.wav` path, or a basename matched against the folder's files),
 `primary` (bool — the alignment + loudness reference; exactly one, defaults to the first track),
 `balance` (percent of the **primary**'s loudness — not allowed on the primary itself),
-per-track effect knobs `reverb delay chorus compress` (override the globals for that track),
+per-track channel effect knobs `reverb delay chorus compress` (independent of the global bus
+knobs — absent → 0, no inheritance; they stack, they don't override),
 and `eq` (an eq-preset **name or path**). A top-level `name` sets the output **basename**
 (`<name>_master…`), overriding the folder/track-derived name (same as `--name`; `-o` still wins).
 Any `_`-prefixed key is ignored, so you can annotate freely.
