@@ -1,0 +1,11 @@
+{
+  "name": "lav2-acoustic-guitar",
+  "_comment": "RODE Lavalier II (omni, 6mm, ~+4-5dB air lift centered ~10kHz per RODE datasheet) clipped near an acoustic soundhole. Omni = no proximity effect; the boom is soundhole bass radiation, so HPF sits higher and a low-mid cut tames it. Clip is open-air, so the mic's full HF air-lift reaches the capsule -> a gentle high-shelf CUT keeps strings/pick from sounding zingy/thin. Presence band (3-5kHz) is flat on the mic, so a small clarity boost is safe. Values from MusicGuyMixing/iZotope/Abletunes guitar cheat sheets + RODE datasheet graph. Audition; back off if it thins the body.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 90,    "gain_db": 0,    "q": 0.7, "_note": "higher than a mic'd guitar: soundhole radiates strong boom; rolls off body rumble/handling without gutting the low body" },
+    { "type": "peak",       "freq_hz": 180,   "gain_db": -3.0, "q": 1.0, "_note": "tame soundhole boom/bass buildup (the boomy 150-250Hz a close soundhole clip over-captures)" },
+    { "type": "peak",       "freq_hz": 450,   "gain_db": -2.0, "q": 1.0, "_note": "reduce low-mid boxiness/'cardboard' (300-500Hz)" },
+    { "type": "peak",       "freq_hz": 4500,  "gain_db": 2.0,  "q": 1.0, "_note": "presence/clarity + pick definition; mic is FLAT here so boost is clean and additive" },
+    { "type": "high_shelf", "freq_hz": 9000,  "gain_db": -2.5, "q": 0.7, "_note": "counter the mic's built-in ~8-12kHz air lift (open-air clip = full, uncompensated); stops strings sounding harsh/zingy/thin. Keep moderate - do not null it" }
+  ]
+}
