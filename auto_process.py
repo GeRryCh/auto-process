@@ -66,7 +66,15 @@ from pedalboard import (Pedalboard, Compressor, Chorus, Delay, Reverb, Gain,
 EQ_PRESET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eq-presets")
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v", ".mkv", ".avi")
-OUTPUT_SUFFIXES = ("_master.mp4", "_master.wav")   # tool's own outputs — never inputs
+OUTPUT_EXTS = (".mp4", ".wav")
+OUTPUT_MARKER = "_master"   # every render carries this in its stem — tool output, never input
+
+
+def is_own_output(name):
+    """True for a previous run's output: a .mp4/.wav whose stem holds the _master marker.
+    Matches the plain name and any config/sgpt suffix or -N collision tag (foo_master_x-2.mp4)."""
+    stem, ext = os.path.splitext(name.lower())
+    return ext in OUTPUT_EXTS and OUTPUT_MARKER in stem
 
 
 # ------------------------------------------------------------------ discovery
@@ -80,7 +88,7 @@ def discover(song_dir):
         if not os.path.isfile(p):
             continue
         low = e.lower()
-        if low.endswith(OUTPUT_SUFFIXES):   # skip a previous run's output
+        if is_own_output(low):   # skip a previous run's output
             continue
         if low.endswith(".wav"):
             wavs.append(p)
@@ -369,6 +377,91 @@ def _log_cut(cutting, start, end, fade):
         print(f"cut: none (full length), fades {fade_note}")
 
 
+# ------------------------------------------------------------------ output naming
+def _fmt_num(v):
+    """1500 -> '1500', 1.5 -> '1.5', -3.25 -> '3.25' (sign dropped; slug tokens carry it)."""
+    v = abs(v)
+    if float(v).is_integer():
+        return str(int(v))
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def config_slug(args):
+    """Deterministic kebab-case slug of only the non-default audio-config knobs, so a
+    plain run stays a clean `_master` and a tweaked run's filename documents the tweak.
+    No network/API call -- always available, used as the --suffix sgpt fallback too."""
+    parts = []
+    for name, default in (("reverb", 25.0), ("delay", 0.0), ("chorus", 0.0), ("compress", 30.0)):
+        v = getattr(args, name)
+        if v != default:
+            parts.append(f"{name[:3]}{_fmt_num(v)}")
+    for t in (1, 2):
+        for name in ("reverb", "delay", "chorus", "compress"):
+            v = getattr(args, f"t{t}_{name}")
+            if v is not None:
+                parts.append(f"t{t}{name[:3]}{_fmt_num(v)}")
+        eq = getattr(args, f"t{t}_eq")
+        if eq:
+            parts.append(f"t{t}eq-{os.path.splitext(os.path.basename(eq))[0]}")
+    if args.no_eq:
+        parts.append("noeq")
+    if args.balance != 100.0:
+        parts.append(f"bal{_fmt_num(args.balance)}")
+    if args.dry:
+        parts.append("dry")
+    if args.no_loudnorm:
+        parts.append("noln")
+    elif args.lufs != -14.0:
+        parts.append(f"lufs{_fmt_num(args.lufs)}")
+    if args.gain:
+        parts.append(f"gain{_fmt_num(args.gain)}")
+    if args.headroom_db != -3.0:
+        parts.append(f"hr{_fmt_num(args.headroom_db)}")
+    if args.no_track_align:
+        parts.append("notrkalign")
+    if args.no_sync:
+        parts.append("nosync")
+    if args.cut_start is not None or args.cut_end is not None:
+        parts.append("cut")
+    if args.fade is not None and args.fade != 0.75:   # 0.75 is the implicit cutting default
+        parts.append(f"fade{_fmt_num(args.fade)}")
+    return "-".join(parts)[:40]
+
+
+def sgpt_slug(args):
+    """LLM-generated slug via the `sgpt` CLI, describing only the non-default knobs.
+    Degrades silently (missing binary, nonzero exit, timeout, empty/unusable reply) --
+    caller falls back to config_slug(args). Never raises."""
+    tokens = config_slug(args)
+    if not tokens:
+        return ""
+    if not shutil.which("sgpt"):
+        return ""
+    prompt = (
+        "Audio master render with these non-default settings: "
+        f"{tokens}. Reply with ONLY a 2-4 word kebab-case filename slug describing the "
+        "vibe/effect (e.g. warm-wide-reverb). No prose, no punctuation besides hyphens."
+    )
+    try:
+        r = run(["sgpt", "--no-md", "--temperature", "0", prompt], timeout=20)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
+        return ""
+    slug = re.sub(r"-+", "-", re.sub(r"[^a-z0-9-]", "-", r.stdout.strip().lower())).strip("-")
+    return slug[:40]
+
+
+def unique_path(path):
+    """Append -2, -3, ... before the extension until `path` is free. This -- not the
+    slug -- is the actual never-overwrite guarantee: slugs can collide, this can't."""
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{stem}-{n}{ext}"):
+        n += 1
+    return f"{stem}-{n}{ext}"
+
+
 def find_sync_offset(video, master_wav, tmp):
     """Return seconds to shift master relative to the video (+ = delay master)."""
     from audio_offset_finder.audio_offset_finder import find_offset_between_files
@@ -390,8 +483,15 @@ def main():
                     help="directory holding up to 1 video + 2 .wav tracks "
                          "(optional if --track1/--track2 given)")
     ap.add_argument("-o", "--out",
-                    help="output file (default <base>_master.mp4 with video, "
-                         "<base>_master.wav without)")
+                    help="output file (default <base>_master[_<suffix>].mp4 with video, "
+                         "<base>_master[_<suffix>].wav without; exact path given here may "
+                         "overwrite, unlike the auto-named default)")
+    ap.add_argument("--suffix", choices=("config", "sgpt", "none"), default="config",
+                    help="auto-name the output from its audio config so a re-run never "
+                         "clobbers a prior one: config=deterministic slug from non-default "
+                         "knobs (no API call), sgpt=LLM-generated name via the `sgpt` CLI "
+                         "(falls back to config if sgpt is unavailable/fails), "
+                         "none=plain _master. Ignored when -o/--out is given.")
     # explicit input selectors (override folder discovery)
     ap.add_argument("--track1", help="primary/reference track (overrides discovery)")
     ap.add_argument("--track2", help="secondary track, scaled by --balance (overrides discovery)")
@@ -528,8 +628,18 @@ def main():
     else:
         base_dir = os.path.dirname(wav1) or "."
         base_name = os.path.splitext(os.path.basename(wav1))[0]
-    ext = "_master.mp4" if video else "_master.wav"
-    out = args.out or os.path.join(base_dir, base_name + ext)
+    ext = ".mp4" if video else ".wav"
+    if args.out:
+        out = args.out                     # explicit path: exact, may overwrite
+    else:
+        if args.suffix == "none":
+            slug = ""
+        elif args.suffix == "sgpt":
+            slug = sgpt_slug(args) or config_slug(args)   # silent fallback if sgpt unavailable
+        else:                               # "config" (default)
+            slug = config_slug(args)
+        stem = base_name + OUTPUT_MARKER + (f"_{slug}" if slug else "")
+        out = unique_path(os.path.join(base_dir, stem + ext))   # never clobber a prior render
 
     print(f"video : {os.path.basename(video) if video else '(none — audio-only WAV)'}")
     print(f"track1: {os.path.basename(wav1)}")

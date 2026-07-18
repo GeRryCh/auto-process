@@ -1,3 +1,3 @@
 - [x] recieve video cut times (start/end) + generate video and audio (fade in/out) transitions near those timings.
-- [ ] Do not rewrite output but always save as an additional output; use `sgpt` to come up w/ suffix name based on audio-configurations.
+- [x] Do not rewrite output but always save as an additional output; use `sgpt` to come up w/ suffix name based on audio-configurations.
 - [ ] create JSON configuration for track related configurations

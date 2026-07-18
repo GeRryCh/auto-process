@@ -91,7 +91,13 @@ Two modes, resolved at the top of `main()`:
 - **Explicit mode**: `--track1`/`--track2`/`--video` override discovery; no directory needed.
   `--no-video` forces audio-only WAV even if a video is present.
 
-Output: `<base>_master.mp4` with video, `<base>_master.wav` without, unless `-o` given.
+Output: `<base>_master[_<suffix>].mp4` with video, `<base>_master[_<suffix>].wav` without,
+unless `-o`/`--out` gives an exact path (which may overwrite). `--suffix` controls the
+`<suffix>`: `config` (default) is a deterministic slug of non-default knobs (`rev40-bal80`,
+no API call), `sgpt` asks the `sgpt` CLI for a name (silently falls back to `config` if
+`sgpt`/network is unavailable), `none` drops the suffix. A run with all-default knobs gets
+no suffix either way. Regardless of `--suffix`, `unique_path()` appends `-2`, `-3`, … if the
+target already exists — **auto-named output is never overwritten**, only `-o` can clobber.
 
 ## EQ presets
 
