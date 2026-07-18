@@ -110,6 +110,38 @@ resolves a bare name (`track1` → `eq-presets/track1.eq.json`) or a file path, 
 Selected per track via `--t1-eq`/`--t2-eq`; `--no-eq` bypasses both. EQ is **tonal, not creative** —
 `--dry` (which zeroes reverb/delay/chorus/compress) leaves EQ **on**.
 
+## Config files (`--config`)
+
+`configs/*.cfg.json` — JSON that sets **argparse defaults** for any processing knob, the CLI-flag
+alternative modeled on EQ presets. `resolve_config_path()` resolves a bare name (`warm` →
+`configs/warm.cfg.json`) or a path; `load_config()` validates and returns a `{dest: value}` dict.
+`load_config` **ignores any `_`-prefixed key** (top level and inside track sections). A **top-level
+`name`** maps to the `--name` dest (output basename, `<base>_master…`, overriding the folder/track
+default; `-o` still wins); a `name` **inside a track section** is ignored annotation.
+
+- **Precedence = explicit CLI flag > config > built-in default**, done by a **double parse**:
+  `main()` parses once (pass 1) only to learn `--config`/`song_dir`, resolves the config, calls
+  `ap.set_defaults(**load_config(...))`, then **parses a second time** (pass 2) so config values
+  are the new defaults and any flag actually passed on the CLI overrides them. Don't collapse this
+  into a `parse_known_args()` pre-parser — `song_dir` is **positional**, so a partial pre-parser
+  mis-binds it (e.g. `--track1 a.wav` gets `a.wav` swallowed as `song_dir`). The full grammar,
+  parsed twice, binds correctly; all `type=` callables are pure so re-parsing is safe.
+- **Auto-discovery**: in folder mode, `<song_dir>/autoproc.json` is loaded automatically (the
+  `CONFIG_AUTONAME` constant). Explicit `--config` wins over it. `discover()` never sees this file
+  (it only globs `.wav`/video extensions).
+- **Timecodes convert inside `load_config`**, not via argparse: `cut_start`/`cut_end` strings go
+  through `parse_timecode` there, catching `ArgumentTypeError` → `sys.exit`. **Never** put a raw
+  timecode string into `set_defaults` — argparse would run `type=parse_timecode` on the string
+  default and blame `--cut-start` in the error, not the config file.
+- **One-way booleans**: config `no_eq/dry/no_loudnorm/no_track_align/no_sync: true` become the flag
+  default `True`; the CLI can't turn them back off (accepted — matches how the flags behave).
+- **Excluded keys** (rejected, protects against typos): input/output paths (`song_dir`,
+  `track1/track2/video` file paths, `out`, `no_video`), `keep_temp`, `config`. Config's `track1`/
+  `track2` are **effect sections** (`reverb/delay/chorus/compress/eq`), NOT the track *file paths*.
+- `config_slug` needs no change: config-set values differ from built-in defaults, so the output
+  suffix reflects them automatically. `--config` (which JSON file) is orthogonal to `--suffix
+  config` (output-naming mode).
+
 ## Conventions
 
 - Effect knobs are **percents** (0=off, 100=full), not raw params — `build_chain` maps percent→

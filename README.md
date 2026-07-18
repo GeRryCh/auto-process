@@ -192,6 +192,56 @@ Two things worth knowing:
 - **EQ never fights `--balance`.** The EQ runs before the LUFS-match stage, so a boost or
   cut is auto-compensated in level — you can shape tone freely without re-tuning `--balance`.
 
+## Config files — set any knob from JSON
+
+Typing a long knob string every run (and per song) gets old. A **config file** is a JSON
+alternative to the CLI flags — modeled on the EQ presets — that sets defaults for any
+processing knob. **Explicit CLI flags still win**, so a config is your baseline and the
+command line is the per-run override.
+
+```bash
+# a named config in configs/ (warm.cfg.json), then override reverb just this run
+./.venv/bin/python auto_process.py songs/wild-horses --config warm --reverb 10
+```
+
+**How a config is found (first match wins):**
+1. `--config <path>` — a literal file path, or
+2. `--config <name>` — a bare name resolved against `configs/` (`warm` → `configs/warm.cfg.json`), or
+3. **auto-discovery** — a file named `autoproc.json` sitting in the song folder is loaded
+   automatically in folder mode. An explicit `--config` overrides it.
+
+Copy `configs/template.cfg.json` (every knob at its default, fully commented) as a starting point.
+
+```json
+{
+  "reverb": 40,
+  "balance": 80,
+  "cut_start": "0:05",
+  "cut_end": "0:35",
+  "track1": { "eq": "guitar-lead", "compress": 45 },
+  "track2": { "eq": "flute-backing" }
+}
+```
+
+A config may set any of these keys (each maps to the same-named flag): global effects
+`reverb delay chorus compress`, `no_eq balance dry no_loudnorm lufs gain headroom_db`,
+`no_track_align track_offset max_track_offset`, `offset no_sync min_score`,
+`cut_start cut_end fade`, and `suffix`. Per-track `track1` / `track2` objects take
+`reverb delay chorus compress` (override the globals for that track) and `eq` (an eq-preset
+**name or path**, exactly like `--t1-eq`). A top-level `name` sets the output **basename**
+(`<name>_master…`), overriding the folder/track-derived name (same as `--name`; `-o` still wins).
+Any `_`-prefixed key — and `name` inside a track section — is ignored, so you can annotate freely.
+
+Two things worth knowing:
+- **Booleans are one-way.** Setting `"no_eq": true` (or `dry`, `no_loudnorm`, `no_track_align`,
+  `no_sync`) in a config cannot be turned back off from the CLI — same as the flags themselves.
+  Leave a boolean out (or `false`) to keep it toggleable per run.
+- **`--config` and `--suffix config` are unrelated.** `--config` picks *this* JSON config file;
+  `--suffix config` picks the *output-name* mode (a deterministic slug of non-default knobs). A
+  config file can itself set `"suffix": "sgpt"` etc.
+- **`cut_start` / `cut_end`** take seconds (`10`) or a clock string (`"0:05"`, `"1:02:03"`),
+  same as the flags. Unknown keys and wrong types are rejected with a clear `error:` message.
+
 ## Balance — track2 loudness relative to track1
 
 `--gain` was a linear mix-level multiplier, but peak level ≠ perceived loudness — a track

@@ -64,6 +64,8 @@ from pedalboard import (Pedalboard, Compressor, Chorus, Delay, Reverb, Gain,
                         HighpassFilter, LowpassFilter)
 
 EQ_PRESET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eq-presets")
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
+CONFIG_AUTONAME = "autoproc.json"   # a config JSON by this name in song_dir is auto-loaded
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v", ".mkv", ".avi")
 OUTPUT_EXTS = (".mp4", ".wav")
@@ -474,6 +476,105 @@ def find_sync_offset(video, master_wav, tmp):
     return float(res["time_offset"]), float(res["standard_score"])
 
 
+# ------------------------------------------------------------------ config file
+# JSON processing-config -> argparse defaults. Mirrors the eq-preset pattern:
+# resolve a bare name against configs/ or take a literal path, load JSON, validate,
+# hand back a {dest: value} dict for ap.set_defaults(). Explicit CLI flags still win
+# (they override the injected defaults); config booleans are one-way, like the flags.
+CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "balance", "lufs", "gain",
+                   "headroom_db", "track_offset", "max_track_offset", "offset",
+                   "min_score", "fade")
+CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync")
+CONFIG_TIME_KEYS = ("cut_start", "cut_end")
+CONFIG_TRACK_NUM_KEYS = ("reverb", "delay", "chorus", "compress")
+
+
+def resolve_config_path(path_or_name):
+    """--config value -> an existing file path. Literal path first; else a bare name
+    (+ .cfg.json if missing) joined against CONFIG_DIR. sys.exit if not found."""
+    path = path_or_name
+    if not os.path.isfile(path):
+        name = os.path.basename(path_or_name)
+        if not name.endswith(".cfg.json"):
+            name += ".cfg.json"
+        path = os.path.join(CONFIG_DIR, name)
+    if not os.path.isfile(path):
+        sys.exit(f"error: config not found: {path_or_name} (looked in {CONFIG_DIR})")
+    return path
+
+
+def _cfg_num(path, key, v):
+    """Config value -> float, rejecting bool (bool is an int subclass)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        sys.exit(f"error: config {path}: {key} must be a number, got {v!r}")
+    return float(v)
+
+
+def load_config(path):
+    """Config JSON -> {argparse dest: value}, fully validated. All errors exit via
+    sys.exit('error: config <path>: ...'). Ignores 'name' and any '_'-prefixed key
+    (top level and inside track sections), matching the eq-preset template convention."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"error: cannot read config {path}: {e}")
+    if not isinstance(data, dict):
+        sys.exit(f"error: config {path}: top level must be a JSON object")
+
+    valid = (set(CONFIG_NUM_KEYS) | set(CONFIG_BOOL_KEYS) | set(CONFIG_TIME_KEYS)
+             | {"name", "suffix", "track1", "track2"})
+    out = {}
+    for key, v in data.items():
+        if key.startswith("_"):
+            continue
+        if key == "name":                    # -> output basename (dest 'name')
+            if not isinstance(v, str):
+                sys.exit(f"error: config {path}: name must be a string, got {v!r}")
+            out["name"] = v
+        elif key in CONFIG_NUM_KEYS:
+            out[key] = _cfg_num(path, key, v)
+        elif key in CONFIG_BOOL_KEYS:
+            if not isinstance(v, bool):
+                sys.exit(f"error: config {path}: {key} must be true/false, got {v!r}")
+            out[key] = v
+        elif key in CONFIG_TIME_KEYS:
+            if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+                sys.exit(f"error: config {path}: {key} must be seconds or [hh:]mm:ss, got {v!r}")
+            if isinstance(v, str):
+                try:
+                    out[key] = parse_timecode(v)
+                except argparse.ArgumentTypeError as e:
+                    sys.exit(f"error: config {path}: {key}: {e}")
+            else:
+                out[key] = float(v)
+        elif key == "suffix":
+            if v not in ("config", "sgpt", "none"):
+                sys.exit(f"error: config {path}: suffix must be config|sgpt|none, got {v!r}")
+            out[key] = v
+        elif key in ("track1", "track2"):
+            t = key[-1]
+            if not isinstance(v, dict):
+                sys.exit(f"error: config {path}: {key} must be an object")
+            for tk, tv in v.items():
+                if tk == "name" or tk.startswith("_"):
+                    continue
+                if tk in CONFIG_TRACK_NUM_KEYS:
+                    out[f"t{t}_{tk}"] = _cfg_num(path, f"{key}.{tk}", tv)
+                elif tk == "eq":
+                    if not isinstance(tv, str):
+                        sys.exit(f"error: config {path}: {key}.eq must be an eq-preset "
+                                 f"name or path (string), got {tv!r}")
+                    out[f"t{t}_eq"] = tv
+                else:
+                    sys.exit(f"error: config {path}: {key}: unknown key {tk!r} "
+                             "(use reverb|delay|chorus|compress|eq)")
+        else:
+            sys.exit(f"error: config {path}: unknown key {key!r} "
+                     f"(valid: {', '.join(sorted(valid))})")
+    return out
+
+
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser(
@@ -486,12 +587,21 @@ def main():
                     help="output file (default <base>_master[_<suffix>].mp4 with video, "
                          "<base>_master[_<suffix>].wav without; exact path given here may "
                          "overwrite, unlike the auto-named default)")
+    ap.add_argument("--name",
+                    help="output basename (the <base> in <base>_master[_<suffix>]); "
+                         "overrides the folder/track-derived name. A config's top-level "
+                         "\"name\" sets this too. Ignored when -o/--out is given.")
     ap.add_argument("--suffix", choices=("config", "sgpt", "none"), default="config",
                     help="auto-name the output from its audio config so a re-run never "
                          "clobbers a prior one: config=deterministic slug from non-default "
                          "knobs (no API call), sgpt=LLM-generated name via the `sgpt` CLI "
                          "(falls back to config if sgpt is unavailable/fails), "
                          "none=plain _master. Ignored when -o/--out is given.")
+    ap.add_argument("--config",
+                    help="processing-config JSON: a file path or a name in configs/ "
+                         "(.cfg.json). Sets defaults for any knob below; explicit CLI flags "
+                         "still win. A <song_dir>/autoproc.json is auto-loaded when present; "
+                         "--config overrides it. Does not set input/output paths or --keep-temp.")
     # explicit input selectors (override folder discovery)
     ap.add_argument("--track1", help="primary/reference track (overrides discovery)")
     ap.add_argument("--track2", help="secondary track, scaled by --balance (overrides discovery)")
@@ -556,7 +666,20 @@ def main():
                          "to/from black + audio); default 0.75 when cutting, otherwise off; 0=off")
 
     ap.add_argument("--keep-temp", action="store_true", help="keep intermediate wavs")
-    args = ap.parse_args()
+    args = ap.parse_args()               # pass 1: learn --config / song_dir
+
+    # ---- config file: merge as defaults, then re-parse so explicit flags win ----
+    cfg_path = None
+    if args.config:
+        cfg_path = resolve_config_path(args.config)
+    elif args.song_dir and os.path.isdir(args.song_dir):
+        cand = os.path.join(args.song_dir, CONFIG_AUTONAME)
+        if os.path.isfile(cand):
+            cfg_path = cand
+    if cfg_path:
+        ap.set_defaults(**load_config(cfg_path))
+        args = ap.parse_args()           # pass 2: config values are now the defaults
+        print(f"config: {cfg_path}")
 
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
@@ -628,6 +751,8 @@ def main():
     else:
         base_dir = os.path.dirname(wav1) or "."
         base_name = os.path.splitext(os.path.basename(wav1))[0]
+    if args.name:                            # --name / config "name" overrides the derived base
+        base_name = args.name
     ext = ".mp4" if video else ".wav"
     if args.out:
         out = args.out                     # explicit path: exact, may overwrite
