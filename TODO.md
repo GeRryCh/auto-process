@@ -7,6 +7,7 @@
 - [x] Generate an .md table w/ all possible values/spans for audio/config params.
 - [x] Use issue researcher; I use Lavalier II w/ RODE Wireless Pro. Generate 2 new eq-presets for acuostic guitar and vocals.
 - [x] Make sure all global sound process arguments are applied after p/ track audio arguments.
+- [x] Add a command argument (not json config): that decides weather the audio only will be generated although a folder contains a video for faster results inspections.
 - [ ] Refactor:
     - initialize a python app. 
     - split to logical files (audio/video processing) put into an appropriate src folder. 
