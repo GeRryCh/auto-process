@@ -146,9 +146,25 @@ Each track can load its own equalizer curve from a preset file. Presets live in
 ```
 
 `--t1-eq` / `--t2-eq` take either a **bare name** resolved against `eq-presets/`
-(`track1` → `eq-presets/track1.eq.json`) or a full **file path**. Ship with three
-neutral (flat, all-0 dB) starters: `template`, `track1`, `track2` — edit the `gain_db`
-values per song. A shelf/peak band left at `0 dB` is a no-op.
+(`track1` → `eq-presets/track1.eq.json`) or a full **file path**.
+
+Presets that ship:
+- **Neutral starters** (flat, all-0 dB — edit `gain_db` per song): `template`, `track1`, `track2`.
+  A shelf/peak band left at `0 dB` is a no-op.
+- **Tuned starters** for the two source types here (research-derived moderate curves, ±2–5 dB):
+  - `guitar-lead` — acoustic guitar + lead vocal (**primary**): mud/box cuts, 3 kHz presence boost, air.
+  - `flute-backing` — flute + backing vocal (**secondary**): higher HPF + a 3 kHz **dip** that mirrors
+    the primary's boost, so the lead vocal stays intelligible; breath cut, modest air.
+
+```bash
+# the two recordings in this repo
+./.venv/bin/python auto_process.py songs/wild-horses \
+    --t1-eq guitar-lead --t2-eq flute-backing --balance 80
+```
+
+The tuned pair is designed to be **complementary** — the secondary yields the low foundation and the
+3 kHz vocal pocket to the primary. All values are conservative starting points; sweep and back off
+by ear.
 
 ### Preset format
 

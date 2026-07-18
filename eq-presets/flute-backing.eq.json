@@ -1,0 +1,11 @@
+{
+  "name": "flute-backing",
+  "_comment": "SECONDARY track: flute + backing vocal on one mic. Does all the yielding to guitar-lead. Complementary carving: higher HPF cedes the low foundation, and the 3kHz DIP mirrors guitar-lead's 3kHz BOOST so the lead vocal stays intelligible. Moderate research-derived values (Abletunes/Hyperbits/iZotope). The HPF is the band most likely to need tuning by ear — raise toward 150-200Hz if the backing voice sits high; lower if it carries low body.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 110,   "gain_db": 0,    "q": 0.7, "_note": "rumble cleanup + cedes low end to primary (complementary carve)" },
+    { "type": "peak",       "freq_hz": 350,   "gain_db": -2.5, "q": 1.0, "_note": "low-mid mud on flute + voice" },
+    { "type": "peak",       "freq_hz": 3000,  "gain_db": -3.0, "q": 1.5, "_note": "KEY MOVE: tames flute upper-register harshness AND clears a pocket for the lead vocal (mirrors guitar-lead +2.5 here)" },
+    { "type": "peak",       "freq_hz": 5500,  "gain_db": -2.5, "q": 2.0, "_note": "tame breathy chiff / wind noise; keep narrow" },
+    { "type": "high_shelf", "freq_hz": 11000, "gain_db": 2.0,  "q": 0.7, "_note": "modest air — smaller than primary's to avoid stacking harshness across two voice tracks" }
+  ]
+}

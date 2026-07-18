@@ -1,0 +1,12 @@
+{
+  "name": "guitar-lead",
+  "_comment": "PRIMARY / reference track: acoustic guitar + lead vocal on one mic. Stays mostly broad — the mix yields to this track. Moderate starting-point values (research-derived, iZotope/MusicGuyMixing/Abletunes cheat sheets); audition each band and back off if it thins the tone. Optional honk cut ~800Hz -2dB Q2.5 not included by default.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 70,    "gain_db": 0,    "q": 0.7,  "_note": "subsonic/rumble; low enough to keep guitar body + vocal fundamental" },
+    { "type": "peak",       "freq_hz": 250,   "gain_db": -3.0, "q": 0.9,  "_note": "tame boomy body resonance / low-mid mud" },
+    { "type": "peak",       "freq_hz": 450,   "gain_db": -2.5, "q": 1.0,  "_note": "reduce boxiness (300-500Hz cardboard)" },
+    { "type": "peak",       "freq_hz": 3000,  "gain_db": 2.5,  "q": 1.2,  "_note": "lead-vocal presence + string/pick clarity — words cut through" },
+    { "type": "peak",       "freq_hz": 6500,  "gain_db": -2.0, "q": 2.0,  "_note": "de-harsh / control lead-vocal sibilance; set 0 if not spitting" },
+    { "type": "high_shelf", "freq_hz": 10000, "gain_db": 2.5,  "q": 0.7,  "_note": "air/sparkle on voice + string detail" }
+  ]
+}
