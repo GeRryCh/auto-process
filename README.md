@@ -128,6 +128,9 @@ Force audio-only even when a folder has a video: add `--no-video`.
 | `--chorus N`   | chorus mix                  | 0 |
 | `--compress N` | compression amount (+makeup)| 0 |
 
+> Full parameter reference — every flag, config key, and per-track key with type, span,
+> default, and percent→plugin mapping — is in [PARAMETERS.md](PARAMETERS.md).
+
 Global flags hit **every** track. Override one track's effects from a config file's
 `tracks[]` entry (reverb/delay/chorus/compress — level is set separately by `balance`, below):
 

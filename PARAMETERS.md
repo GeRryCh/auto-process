@@ -1,0 +1,123 @@
+# Parameters reference
+
+Every knob `auto_process.py` accepts, with its type, valid span, default, and what the
+span *does*. Three surfaces set these: **CLI flags**, a **`--config` JSON** (globals +
+top-level keys), and per-entry **`tracks[]`** objects. Precedence: **explicit CLI flag >
+config > built-in default** for globals; a `tracks[]` value always beats the global for
+that one track.
+
+Effect knobs are **percents** (`0` = effect off/omitted, `100` = full) — not raw plugin
+params; `build_chain` maps percent → plugin values (last column below).
+
+## Global effect knobs (per-track overridable)
+
+| CLI flag | config key / `tracks[]` key | type | span | default | percent → plugin |
+|----------|-----------------------------|------|------|---------|------------------|
+| `--reverb N`   | `reverb`   | float % | 0–100 | `0` | `Reverb` wet_level = N/100, dry = 1−N/100 (room_size 0.6, damping 0.4 fixed) |
+| `--delay N`    | `delay`    | float % | 0–100 | `0` | `Delay` mix = N/100 (delay 0.28 s, feedback 0.35 fixed) |
+| `--chorus N`   | `chorus`   | float % | 0–100 | `0` | `Chorus` mix = N/100 (rate 1 Hz, depth 0.4, centre 7 ms) |
+| `--compress N` | `compress` | float % | 0–100 | `0` | `Compressor` ratio = 1 + 3·(N/100) → 1:1…4:1, makeup `Gain` = 2·(N/100) dB, threshold −18 dB fixed |
+
+`0` omits the plugin entirely. Set globally for every track, or override one track via its
+`tracks[]` entry. `--dry` forces all four to 0 (EQ stays on).
+
+## Global level / loudness knobs
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `--lufs N`        | `lufs`         | float LUFS | any; usable ≈ −24…−9 | `-14.0` | target integrated loudness (loudnorm pass); IG delivers ≈ −14 |
+| `--gain N`        | `gain`         | float dB   | any (±) | `0.0` | output gain applied **after** loudnorm; may push past the −1 dBTP ceiling and clip (loud-escape hatch) |
+| `--headroom-db N` | `headroom_db`  | float dBFS | ≤ 0 | `-3.0` | pre-effect peak-normalize target; rescues 32-bit-float clipping |
+
+Internal working loudness before mixing is `WORK_LUFS = −18.0` (not user-facing; every
+track is pulled here, then `balance` offsets non-primary tracks).
+
+## Inter-track alignment (stage 2)
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `--no-track-align`    | `no_track_align`   | bool  | true/false | `false` | skip alignment, mix every track at sample 0 |
+| `--track-offset N`    | `track_offset`     | float s | any (±) | `None` (auto) | manual offset, **2-track runs only** (+ = non-primary later); skips auto-detect |
+| `--max-track-offset N`| `max_track_offset` | float s | ≥ 0 | `2.0` | if a detected offset exceeds this, warn and do **not** shift that track |
+
+## Video sync (stage 6)
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `--offset N`    | `offset`    | float s | any (±) | `None` (auto) | manual mix-vs-camera offset (+ delays audio); skips auto-detect |
+| `--no-sync`     | `no_sync`   | bool    | true/false | `false` | mux at zero offset, no detection |
+| `--min-score N` | `min_score` | float   | ≥ 0 | `8.0` | warn if auto-sync confidence (standard_score) is below this |
+
+## Output cut + fade (stages 7–8)
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `--cut-start T` | `cut_start` | timecode | `≥ 0` | `None` | trim output start; on the camera timeline (audio-only: master timeline) |
+| `--cut-end T`   | `cut_end`   | timecode | `> cut_start` | `None` | trim output end; same timeline |
+| `--fade N`      | `fade`      | float s | ≥ 0 | `None` → **0.75 when cutting**, else `0` | fade-in/out at output head/tail; `0` = off |
+
+**Timecode format** (`cut_start`/`cut_end`): plain seconds (`75`, `75.5`) or clock
+`[hh:]mm:ss` (`1:15`, `01:15`, `1:02:03`; last field may be fractional; max 3 fields).
+A cut or `fade > 0` forces a video re-encode; neither → `-c:v copy`.
+
+## Processing switches
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `--no-eq`        | `no_eq`        | bool | true/false | `false` | bypass EQ on every track (even if a config sets per-track presets) |
+| `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress); level-norm + loudnorm + **EQ** still applied |
+| `--no-loudnorm`  | `no_loudnorm`  | bool | true/false | `false` | skip the LUFS loudness pass (keep raw mix level) |
+
+Config booleans are **one-way**: `true` in a config sets the flag default `True` and the
+CLI cannot turn it back off.
+
+## Input / output / naming
+
+| CLI flag | config key | type | span | default | meaning |
+|----------|-----------|------|------|---------|---------|
+| `song_dir` (positional) | — (never in config) | path | — | — | folder with ≤1 video + ≥2 `.wav`s; optional if a config names all tracks |
+| `--video PATH`  | — (excluded) | path | — | discovery | video to sync+mux (overrides discovery) |
+| `--no-video`    | — (excluded) | bool | true/false | `false` | force audio-only `.wav` output even if a video is present |
+| `-o`, `--out PATH` | — (excluded) | path | — | auto | exact output path; **may overwrite** (auto-named path never does) |
+| `--name BASE`   | `name` (top-level) | str | — | folder / primary-track stem | output basename `<BASE>_master[_<suffix>]`; `-o` still wins |
+| `--suffix MODE` | `suffix` | enum | `config` \| `sgpt` \| `none` | `config` | how the auto-name suffix is built: deterministic slug / `sgpt` LLM name / none |
+| `--config NAME` | — (excluded) | path/name | — | `<song_dir>/autoproc.json` if present | processing-config JSON (bare name → `configs/<NAME>.cfg.json`) |
+| `--keep-temp`   | — (excluded) | bool | true/false | `false` | keep the intermediate wavs (inside `song_dir`) |
+
+Config-**excluded** keys (rejected as typos): `song_dir`, `video`, `out`, `no_video`,
+`keep_temp`, `config`. Track file paths live in `tracks[].name`, never as a top-level key.
+
+## Per-track keys (`tracks[]` entries)
+
+Each `tracks[]` object; all keys optional. `_`-prefixed keys are ignored (annotations).
+Unknown keys → error.
+
+| key | type | span | default | meaning |
+|-----|------|------|---------|---------|
+| `name`      | str  | — | positional bind | a `.wav` path, or a basename matched among discovered wavs (`.wav` appended if extensionless). Resolution order: absolute → discovered basename → relative to `song_dir` → relative to config dir |
+| `primary`   | bool | true/false | first bound track | marks the alignment + loudness reference; **exactly one** across all tracks (>1 → error) |
+| `balance`   | float % | `> 0` | `100` | loudness as a percent of the **primary's** loudness; `10·log2(balance/100)` dB offset. **Not allowed on the primary** (→ error) |
+| `reverb`    | float % | 0–100 | global | overrides `--reverb` for this track |
+| `delay`     | float % | 0–100 | global | overrides `--delay` for this track |
+| `chorus`    | float % | 0–100 | global | overrides `--chorus` for this track |
+| `compress`  | float % | 0–100 | global | overrides `--compress` for this track |
+| `eq`        | str  | — | none | an `eq-presets/` name (`guitar-lead` → `eq-presets/guitar-lead.eq.json`) or a path; bypassed by `--no-eq` |
+
+`balance = 100` → same loudness as primary; `50` → −10 dB; `200` → +10 dB. A track's `eq`
+runs **before** the LUFS-match, so EQ boosts/cuts never disturb its `balance`.
+
+## EQ preset band schema (`eq-presets/*.eq.json`)
+
+`{"bands": [ {…}, … ]}`. Each band branches on `type`:
+
+| `type` | required | optional | notes |
+|--------|----------|----------|-------|
+| `highpass` | `freq_hz` | — | first-order; `cutoff_frequency_hz` only — passing `gain_db`/`q` errors |
+| `lowpass`  | `freq_hz` | — | first-order; cutoff only |
+| `low_shelf`  | `freq_hz` | `gain_db` (dB, ±), `q` (default 0.707) | `gain_db == 0` → band skipped (inert) |
+| `high_shelf` | `freq_hz` | `gain_db`, `q` | as above |
+| `peak`       | `freq_hz` | `gain_db`, `q` | bell; as above |
+
+`freq_hz` is any audio-band frequency (Hz); `q` default `0.707`. A template with all
+`gain_db: 0` shelves/peaks is fully inert. EQ is **tonal, not creative** — `--dry` leaves
+it on; only `--no-eq` bypasses it.
