@@ -3,13 +3,15 @@
 Every knob `auto_process.py` accepts, with its type, valid span, default, and what the
 span *does*. Three surfaces set these: **CLI flags**, a **`--config` JSON** (globals +
 top-level keys), and per-entry **`tracks[]`** objects. Precedence: **explicit CLI flag >
-config > built-in default** for globals; a `tracks[]` value always beats the global for
-that one track.
+config > built-in default** for globals. Global effect knobs and the per-track `tracks[]`
+knobs are **independent**, not override: a global effect is a **master-bus** stage on the
+mixed sum (applied after every per-track effect + the cut, before loudnorm); a `tracks[]`
+knob adds that effect on that one track's channel. They stack — they don't replace each other.
 
 Effect knobs are **percents** (`0` = effect off/omitted, `100` = full) — not raw plugin
 params; `build_chain` maps percent → plugin values (last column below).
 
-## Global effect knobs (per-track overridable)
+## Global effect knobs (master-bus stage)
 
 | CLI flag | config key / `tracks[]` key | type | span | default | percent → plugin |
 |----------|-----------------------------|------|------|---------|------------------|
@@ -18,8 +20,10 @@ params; `build_chain` maps percent → plugin values (last column below).
 | `--chorus N`   | `chorus`   | float % | 0–100 | `0` | `Chorus` mix = N/100 (rate 1 Hz, depth 0.4, centre 7 ms) |
 | `--compress N` | `compress` | float % | 0–100 | `0` | `Compressor` ratio = 1 + 3·(N/100) → 1:1…4:1, makeup `Gain` = 2·(N/100) dB, threshold −18 dB fixed |
 
-`0` omits the plugin entirely. Set globally for every track, or override one track via its
-`tracks[]` entry. `--dry` forces all four to 0 (EQ stays on).
+`0` omits the plugin entirely. Applied **once** to the mixed sum (the master bus), after
+per-track effects + the cut and after video sync, before loudnorm. `--dry` forces all four
+to 0 (EQ stays on). For an effect on a single track's channel, set the same key in that
+track's `tracks[]` entry instead (independent — see below).
 
 ## Global level / loudness knobs
 
@@ -97,10 +101,10 @@ Unknown keys → error.
 | `name`      | str  | — | positional bind | a `.wav` path, or a basename matched among discovered wavs (`.wav` appended if extensionless). Resolution order: absolute → discovered basename → relative to `song_dir` → relative to config dir |
 | `primary`   | bool | true/false | first bound track | marks the alignment + loudness reference; **exactly one** across all tracks (>1 → error) |
 | `balance`   | float % | `> 0` | `100` | loudness as a percent of the **primary's** loudness; `10·log2(balance/100)` dB offset. **Not allowed on the primary** (→ error) |
-| `reverb`    | float % | 0–100 | global | overrides `--reverb` for this track |
-| `delay`     | float % | 0–100 | global | overrides `--delay` for this track |
-| `chorus`    | float % | 0–100 | global | overrides `--chorus` for this track |
-| `compress`  | float % | 0–100 | global | overrides `--compress` for this track |
+| `reverb`    | float % | 0–100 | `0` | this track's channel reverb (independent of the global bus `--reverb`; absent → 0, no inheritance) |
+| `delay`     | float % | 0–100 | `0` | this track's channel delay (independent of the global bus `--delay`) |
+| `chorus`    | float % | 0–100 | `0` | this track's channel chorus (independent of the global bus `--chorus`) |
+| `compress`  | float % | 0–100 | `0` | this track's channel compression (independent of the global bus `--compress`) |
 | `eq`        | str  | — | none | an `eq-presets/` name (`guitar-lead` → `eq-presets/guitar-lead.eq.json`) or a path; bypassed by `--no-eq` |
 
 `balance = 100` → same loudness as primary; `50` → −10 dB; `200` → +10 dB. A track's `eq`
