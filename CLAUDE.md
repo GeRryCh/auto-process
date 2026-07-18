@@ -107,7 +107,8 @@ resolves a bare name (`track1` → `eq-presets/track1.eq.json`) or a file path, 
 `gain_db`/`q` to them throws); `low_shelf`/`high_shelf`/`peak` take the full trio. Shelf/peak bands at
 `gain_db == 0` are skipped, so a flat template is inert.
 
-Selected per track via `--t1-eq`/`--t2-eq`; `--no-eq` bypasses both. EQ is **tonal, not creative** —
+Selected per track via a config's `track1`/`track2` `eq` key (config-only, no CLI flag);
+`--no-eq` bypasses both. EQ is **tonal, not creative** —
 `--dry` (which zeroes reverb/delay/chorus/compress) leaves EQ **on**.
 
 ## Config files (`--config`)

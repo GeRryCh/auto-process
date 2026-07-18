@@ -118,13 +118,13 @@ Force audio-only even when a folder has a video: add `--no-video`.
 | `--chorus N`   | chorus mix                  | 0  |
 | `--compress N` | compression amount (+makeup)| 30 |
 
-Global flags hit **both** tracks. Override one track's effects with `--t1-*` / `--t2-*`
-(reverb/delay/chorus/compress only — level is set separately by `--balance`, below):
+Global flags hit **both** tracks. Override one track's effects from a config file's
+`track1`/`track2` sections (reverb/delay/chorus/compress only — level is set separately by
+`--balance`, below):
 
 ```bash
-# wet vocals on track 1, dry guitar on track 2
-./.venv/bin/python auto_process.py songs/wild-horses \
-    --t1-reverb 45 --t1-delay 20 --t2-reverb 8
+# autoproc.json: {"track1": {"reverb": 45, "delay": 20}, "track2": {"reverb": 8}}
+./.venv/bin/python auto_process.py songs/wild-horses    # wet vocals on track 1, dry guitar on track 2
 ```
 
 Preview the raw mix with **no** creative effects:
@@ -140,12 +140,12 @@ Each track can load its own equalizer curve from a preset file. Presets live in
 `auto-process/eq-presets/` and are selected **explicitly** per track:
 
 ```bash
+# autoproc.json: {"track1": {"eq": "track1"}, "track2": {"eq": "track2"}}
 # track1 = solo+guitar, track2 = flute+backvocals, each with a dedicated curve
-./.venv/bin/python auto_process.py songs/wild-horses \
-    --t1-eq track1 --t2-eq track2
+./.venv/bin/python auto_process.py songs/wild-horses
 ```
 
-`--t1-eq` / `--t2-eq` take either a **bare name** resolved against `eq-presets/`
+A track section's `eq` key takes either a **bare name** resolved against `eq-presets/`
 (`track1` → `eq-presets/track1.eq.json`) or a full **file path**.
 
 Presets that ship:
@@ -158,8 +158,8 @@ Presets that ship:
 
 ```bash
 # the two recordings in this repo
-./.venv/bin/python auto_process.py songs/wild-horses \
-    --t1-eq guitar-lead --t2-eq flute-backing --balance 80
+# autoproc.json: {"balance": 80, "track1": {"eq": "guitar-lead"}, "track2": {"eq": "flute-backing"}}
+./.venv/bin/python auto_process.py songs/wild-horses
 ```
 
 The tuned pair is designed to be **complementary** — the secondary yields the low foundation and the
@@ -228,7 +228,7 @@ A config may set any of these keys (each maps to the same-named flag): global ef
 `no_track_align track_offset max_track_offset`, `offset no_sync min_score`,
 `cut_start cut_end fade`, and `suffix`. Per-track `track1` / `track2` objects take
 `reverb delay chorus compress` (override the globals for that track) and `eq` (an eq-preset
-**name or path**, exactly like `--t1-eq`). A top-level `name` sets the output **basename**
+**name or path**). A top-level `name` sets the output **basename**
 (`<name>_master…`), overriding the folder/track-derived name (same as `--name`; `-o` still wins).
 Any `_`-prefixed key — and `name` inside a track section — is ignored, so you can annotate freely.
 
@@ -267,9 +267,10 @@ track1: -22.3 LUFS -> +4.3 dB
 track2: -32.5 LUFS -> +11.3 dB (-3.2 dB balance, 80%)
 ```
 
-Want the loudness matching to *ride on* the compressor instead of a flat gain? Increase
-`--t2-compress` (or `--t1-compress`) — heavier compression narrows that track's dynamic range
-before the LUFS match, so quiet passages get pulled up without the loud passages moving as much.
+Want the loudness matching to *ride on* the compressor instead of a flat gain? Increase that
+track's `compress` in a config's `track2` (or `track1`) section — heavier compression narrows
+that track's dynamic range before the LUFS match, so quiet passages get pulled up without the
+loud passages moving as much.
 
 ## Track alignment (automatic)
 
@@ -304,8 +305,7 @@ what the player shows:
 
 ```bash
 # keep 1:15 – 1:45 of the camera clip (== --cut-start 75 --cut-end 105), default 0.75 s fades
-./.venv/bin/python auto_process.py songs/wild-horses \
-    --t1-eq guitar-lead --t2-eq flute-backing --cut-start 1:15 --cut-end 1:45
+./.venv/bin/python auto_process.py songs/wild-horses --cut-start 1:15 --cut-end 1:45
 ```
 
 | flag | meaning |
@@ -337,9 +337,7 @@ what the player shows:
 | `--video FILE`      | video to sync+mux against (overrides discovery) |
 | `--no-video`        | force audio-only WAV output even if a video is present |
 | `-o, --out FILE`    | output path (default `<base>_master.mp4` with video, `<base>_master.wav` without) |
-| `--t1-eq NAME|FILE` | EQ preset for track 1 (name in `eq-presets/` or a file path); tonal, unaffected by `--dry` |
-| `--t2-eq NAME|FILE` | EQ preset for track 2 |
-| `--no-eq`           | bypass EQ on both tracks even if `--t1-eq`/`--t2-eq` are given |
+| `--no-eq`           | bypass EQ on both tracks even if a config sets per-track EQ presets |
 | `--dry`             | disable all creative effects on both tracks (EQ stays on; level-normalize + loudnorm still run) |
 | `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
 | `--lufs N`          | loudness target, default `-14` (the streaming/Instagram normalization target; use `-12` for a hotter master) |

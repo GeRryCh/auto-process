@@ -39,8 +39,8 @@ Pipeline:
                                                on the master-audio timeline, WAV trimmed + afaded)
 
 Every effect is a percent (0 = bypass, 100 = full). Global flags set both tracks;
---t1-* / --t2-* override a single track. Track 1 / Track 2 = the two .wav files sorted
-by filename.
+a JSON config's track1/track2 sections override a single track. Track 1 / Track 2 =
+the two .wav files sorted by filename.
 
 Refs (see auto-process/*.md):
   * effects & normalize  -> pedalboard (Spotify) + ffmpeg loudnorm
@@ -613,18 +613,13 @@ def main():
     for name, default in (("reverb", 25), ("delay", 0), ("chorus", 0), ("compress", 30)):
         ap.add_argument(f"--{name}", type=float, default=default,
                         help=f"{name} amount %% for both tracks")
-    # per-track overrides
-    for t in (1, 2):
-        for name in ("reverb", "delay", "chorus", "compress"):
-            ap.add_argument(f"--t{t}-{name}", type=float, default=None,
-                            help=f"override {name} %% for track {t}")
-    # per-track EQ presets (path, or a bare name resolved against eq-presets/)
-    for t in (1, 2):
-        ap.add_argument(f"--t{t}-eq", default=None,
-                        help=f"EQ preset for track {t} (file path or name in eq-presets/); "
-                             "tonal, unaffected by --dry")
+    # per-track overrides are config-only (track1/track2 sections); seed the dests so
+    # config_slug/knob/pipeline getattr's resolve to None on a plain run
+    ap.set_defaults(**{f"t{t}_{name}": None
+                       for t in (1, 2)
+                       for name in ("reverb", "delay", "chorus", "compress", "eq")})
     ap.add_argument("--no-eq", action="store_true",
-                    help="bypass EQ on both tracks even if --t1-eq/--t2-eq are given")
+                    help="bypass EQ on both tracks even if a config sets per-track EQ presets")
     ap.add_argument("--balance", type=float, default=100.0,
                     help="track2 loudness as %% of track1 (LUFS-based, psychoacoustic; "
                          "100=equal, 50=half as loud, >100=louder)")
