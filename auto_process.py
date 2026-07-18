@@ -50,6 +50,7 @@ Refs (see auto-process/*.md):
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -283,29 +284,58 @@ def video_encode_args(video):
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]
 
 
-def cut_fade_filters(start, end, fade, gain, cutting):
-    """Build the seek + fade filter args for the final encode.
+def slice_pad(mix, start_s, end_s, sr):
+    """Return mix[start_s:end_s] (seconds), zero-padded when the window runs off
+    either end. Used to carve the kept region out of the master on its OWN clock
+    before loudnorm, so the loudness target lands on the CUT, not the whole song."""
+    a = int(round(start_s * sr))
+    b = int(round(end_s * sr))
+    out = np.zeros((max(b - a, 0), mix.shape[1]), dtype=mix.dtype)
+    src_a, src_b = max(a, 0), min(b, len(mix))
+    if src_b > src_a:
+        out[src_a - a: src_b - a] = mix[src_a:src_b]
+    return out
 
-    Returns (seek_args, vf_args, af_args). Fade filter `st` values are on the
-    input clock (the master audio has already been shifted onto the camera clock
-    by the mux's -itsoffset / input -ss), so on the OUTPUT clock the fade-out
-    lands at (end - start - fade), which is what we want. `gain` (--gain dB) is
-    appended to the SAME -af chain as the last link — a second -af would silently
-    win and drop the afade."""
-    seek = ["-ss", f"{start}", "-t", f"{end - start}"] if cutting else []
-    vf, af = [], []
+
+def loudnorm_wav(src, dst, target, sr, two_pass):
+    """loudnorm `src` -> `dst` (24-bit wav) at `target` LUFS, TP -1 dBTP.
+
+    two_pass=True runs the LINEAR two-pass path (measure, then a static gain) so
+    the output lands within ~0.1 dB of target — used for CUT clips, where hitting
+    the number is the whole point and single-pass dynamic loudnorm can drift a dB+
+    on wide-dynamics material. two_pass=False is the original single dynamic pass
+    (kept for the full-length master — no change to existing outputs)."""
+    flt = f"loudnorm=I={target}:TP=-1.0:LRA=11"
+    if two_pass:
+        r = run(["ffmpeg", "-i", src, "-af", flt + ":print_format=json",
+                 "-f", "null", "-"])
+        m = re.search(r"\{[\s\S]*\}", r.stderr)
+        if m:
+            try:
+                d = json.loads(m.group(0))
+                flt = (f"{flt}:measured_I={d['input_i']}:measured_TP={d['input_tp']}"
+                       f":measured_LRA={d['input_lra']}:measured_thresh={d['input_thresh']}"
+                       f":offset={d['target_offset']}:linear=true")
+            except (ValueError, KeyError):
+                pass                              # fall back to single dynamic pass
+    run(["ffmpeg", "-y", "-i", src, "-af", flt,
+         "-ar", str(sr), "-c:a", "pcm_s24le", dst])
+
+
+def fade_af_vf(out_dur, fade, gain):
+    """Fade filters on the OUTPUT clock (output starts at 0): fade-in at st=0,
+    fade-out at st=out_dur-fade. Returns (vf_args, af_args); `gain` (--gain dB) is
+    the LAST link of the SAME -af chain — a second -af would silently win and drop
+    the afade."""
+    vf, af_chain = [], []
     if fade > 0:
-        fade_out_st = end - fade
-        vf = ["-vf", f"fade=t=in:st={start}:d={fade},fade=t=out:st={fade_out_st}:d={fade}"]
-        af_chain = [f"afade=t=in:st={start}:d={fade}",
-                    f"afade=t=out:st={fade_out_st}:d={fade}"]
-    else:
-        af_chain = []
+        fo = out_dur - fade
+        vf = ["-vf", f"fade=t=in:st=0:d={fade},fade=t=out:st={fo}:d={fade}"]
+        af_chain = [f"afade=t=in:st=0:d={fade}", f"afade=t=out:st={fo}:d={fade}"]
     if gain:
         af_chain.append(f"volume={gain}dB")
-    if af_chain:
-        af = ["-af", ",".join(af_chain)]
-    return seek, vf, af
+    af = ["-af", ",".join(af_chain)] if af_chain else []
+    return vf, af
 
 
 def parse_timecode(s):
@@ -602,75 +632,90 @@ def main():
         sf.write(master_wav, mix, sr_out, subtype="PCM_24")
         print(f"mixed master: {n/sr_out:.1f}s @ {sr_out} Hz")
 
-        # ---- 4b: loudness normalize ----
-        if args.no_loudnorm:
-            master_loud = master_wav
-            print("loudness: skipped (--no-loudnorm)")
-        else:
-            master_loud = os.path.join(tmp, "master_loud.wav")
-            run(["ffmpeg", "-y", "-i", master_wav,
-                 "-af", f"loudnorm=I={args.lufs}:TP=-1.0:LRA=11",
-                 "-ar", str(sr_out), "-c:a", "pcm_s24le", master_loud])
-            print(f"loudness-normalized to {args.lufs} LUFS")
-
-        if args.gain:
-            print(f"output gain: {args.gain:+.1f} dB")
         master_dur = n / sr_out
 
-        if video is None:
-            # ---- audio-only: no sync/mux, write the mastered WAV ----
-            # ---- 7: cut + fade (times on the master-audio timeline) ----
-            eff_start = args.cut_start or 0.0
-            eff_end = min(args.cut_end if args.cut_end is not None else float("inf"),
-                          master_dur)
-            if eff_start >= master_dur:
-                sys.exit(f"error: --cut-start {eff_start}s is at/after the master end "
-                         f"({master_dur:.2f}s)")
-            if fade > 0 and 2 * fade > (eff_end - eff_start):
-                sys.exit(f"error: --fade {fade}s x2 exceeds the {eff_end - eff_start:.2f}s "
-                         f"output; use a shorter fade")
-            seek, _vf, af = cut_fade_filters(eff_start, eff_end, fade, args.gain, cutting)
-            _log_cut(cutting, eff_start, eff_end, fade)
-            run(["ffmpeg", "-y", "-i", master_loud, *af, *seek,
-                 "-ar", str(sr_out), "-c:a", "pcm_s24le", out])
-            print(f"\nDONE (audio only) -> {out}")
-        else:
-            # ---- 5: sync ----
+        # ---- 4b: sync FIRST (video only) so the cut can be taken on the camera
+        # clock and the loudnorm measured on the KEPT region. Cross-correlation is
+        # unaffected by loudnorm, so we sync the pre-loudnorm mix. ----
+        offset = 0.0
+        if video is not None:
             if args.no_sync:
-                offset = 0.0
                 print("sync: skipped (--no-sync)")
             elif args.offset is not None:
                 offset = args.offset
                 print(f"sync: manual offset {offset:+.3f}s")
             else:
-                offset, score = find_sync_offset(video, master_loud, tmp)
+                offset, score = find_sync_offset(video, master_wav, tmp)
                 flag = "  [LOW CONFIDENCE]" if score < args.min_score else ""
                 print(f"sync: auto offset {offset:+.3f}s (score {score:.1f}){flag}")
 
-            # ---- 6: mux (replace audio) + 7: cut + fade (camera timeline) ----
-            if offset >= 0:
-                pre_in = ["-itsoffset", f"{offset}"]        # delay master
-            else:
-                pre_in = ["-ss", f"{-offset}"]              # mic started early -> trim
-            # output clock == camera clock (offset already shifted the master onto it),
-            # so a cut at camera-time t is a plain output seek at t — never t - offset.
-            eff_start = args.cut_start or 0.0
-            audio_end = offset + master_dur                 # true tail if audio is shorter
+        # ---- 5: resolve the effective output range ----
+        # video mode: [cut_start, cut_end] on the CAMERA clock (== output clock);
+        # audio-only : on the master-audio clock.
+        eff_start = args.cut_start or 0.0
+        if video is not None:
             eff_end = min(args.cut_end if args.cut_end is not None else float("inf"),
                           video_dur if video_dur is not None else float("inf"),
-                          audio_end)
-            if fade > 0 and 2 * fade > (eff_end - eff_start):
-                sys.exit(f"error: --fade {fade}s x2 exceeds the {eff_end - eff_start:.2f}s "
-                         f"output; use a shorter fade")
-            seek, vf, af = cut_fade_filters(eff_start, eff_end, fade, args.gain, cutting)
-            _log_cut(cutting, eff_start, eff_end, fade)
+                          offset + master_dur)           # true tail if audio is shorter
+        else:
+            eff_end = min(args.cut_end if args.cut_end is not None else float("inf"),
+                          master_dur)
+            if eff_start >= master_dur:
+                sys.exit(f"error: --cut-start {eff_start}s is at/after the master end "
+                         f"({master_dur:.2f}s)")
+        out_dur = eff_end - eff_start
+        if fade > 0 and 2 * fade > out_dur:
+            sys.exit(f"error: --fade {fade}s x2 exceeds the {out_dur:.2f}s output; "
+                     "use a shorter fade")
+        _log_cut(cutting, eff_start, eff_end, fade)
+
+        # ---- 6: carve the kept region out of the master on its OWN clock, THEN
+        # loudnorm the cut, so the target lands on what actually plays. Camera time
+        # t maps to master (t - offset) for both offset signs. ----
+        if cutting:
+            m_off = offset if video is not None else 0.0
+            mix_cut = slice_pad(mix, eff_start - m_off, eff_end - m_off, sr_out)
+            master_src = os.path.join(tmp, "master_cut.wav")
+            sf.write(master_src, mix_cut, sr_out, subtype="PCM_24")
+        else:
+            master_src = master_wav
+
+        if args.no_loudnorm:
+            master_loud = master_src
+            print("loudness: skipped (--no-loudnorm)")
+        else:
+            master_loud = os.path.join(tmp, "master_loud.wav")
+            loudnorm_wav(master_src, master_loud, args.lufs, sr_out, two_pass=cutting)
+            scope = "cut region, 2-pass linear" if cutting else "full master"
+            print(f"loudness-normalized to {args.lufs} LUFS ({scope})")
+
+        if args.gain:
+            print(f"output gain: {args.gain:+.1f} dB")
+
+        # ---- 7: final encode (fades on the output clock; output starts at 0) ----
+        vf, af = fade_af_vf(out_dur, fade, args.gain)
+        if video is None:
+            # audio-only: master_loud is already the cut region (or full master)
+            run(["ffmpeg", "-y", "-i", master_loud, *af,
+                 "-ar", str(sr_out), "-c:a", "pcm_s24le", out])
+            print(f"\nDONE (audio only) -> {out}")
+        else:
             needs_encode = cutting or fade > 0
             venc = video_encode_args(video) if needs_encode else ["-c:v", "copy"]
             extra = ["-movflags", "+faststart"] if needs_encode else []
-            cmd = ["ffmpeg", "-y", "-i", video, *pre_in, "-i", master_loud,
-                   "-map", "0:v:0", "-map", "1:a:0", *vf, *af, *seek,
-                   *venc, "-c:a", "aac", "-b:a", "320k", *extra,
-                   "-shortest", out]
+            if cutting:
+                # audio is pre-cut (starts at 0); frame-accurate video via INPUT
+                # seek from eff_start, both streams then aligned from output 0.
+                cmd = ["ffmpeg", "-y", "-ss", f"{eff_start}", "-i", video,
+                       "-i", master_loud, "-t", f"{out_dur}",
+                       "-map", "0:v:0", "-map", "1:a:0", *vf, *af,
+                       *venc, "-c:a", "aac", "-b:a", "320k", *extra, "-shortest", out]
+            else:
+                # no cut: position the full master onto the camera clock in the mux.
+                pre_in = ["-itsoffset", f"{offset}"] if offset >= 0 else ["-ss", f"{-offset}"]
+                cmd = ["ffmpeg", "-y", "-i", video, *pre_in, "-i", master_loud,
+                       "-map", "0:v:0", "-map", "1:a:0", *vf, *af,
+                       *venc, "-c:a", "aac", "-b:a", "320k", *extra, "-shortest", out]
             run(cmd)
             print(f"\nDONE -> {out}")
     finally:

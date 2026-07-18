@@ -270,8 +270,13 @@ what the player shows:
   With **no cut and no `--fade`** the picture is stream-copied exactly as before (fast, lossless).
 - **Audio-only mode** (`--no-video`) honors the same flags: the mastered `.wav` is trimmed and
   faded, with times on the master-audio timeline.
-- `loudnorm` still measures the **whole** master, so a cut region's integrated loudness can
-  drift slightly from the `--lufs` target — usually inaudible.
+- **Loudness is measured on the cut region, not the whole song.** When you cut, the kept audio is
+  carved out *first* and then loudness-normalized (two-pass linear) to the `--lufs` target — so a
+  clip's level is set by its own content, independent of the rest of the take. A loud chorus lands
+  at target; a quiet intro correctly sits lower. Peak-limited passages (sparse, high-transient
+  material) can't reach the target without exceeding the −1 dBTP true-peak ceiling, so they stop a
+  couple dB short — that's a physical limit, not the tool leaving level on the table. Push harder
+  with heavier `--compress` (tames peaks so the average can rise) or a flat `--gain`.
 
 ## Other flags
 

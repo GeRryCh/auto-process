@@ -42,24 +42,34 @@ comments) run in this fixed order, and several correctness properties depend on 
 4. **LUFS-match + `--balance`**: both tracks measured (`lufs()`, BS.1770 via pyloudnorm), pulled to
    a common `WORK_LUFS`, then track2 offset by `--balance` (percent→dB is psychoacoustic,
    `10·log2(balance/100)`).
-5. **mix** (sum, prevent clip).
-6. **loudnorm** to `--lufs` (default −12), then `--gain` dB rides the **final encode** (post-loudnorm).
-7. **video sync + mux** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists.
-8. **cut + fade** (`cut_fade_filters`): `--cut-start`/`--cut-end` trim the output, `--fade` adds a
-   fade in/out at head/tail (video to/from black + audio afade). Folded into the same final ffmpeg
-   command as stages 6/7 (video) or the WAV encode (audio-only).
+5. **mix** (sum, prevent clip) → `master_wav`.
+6. **video sync** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists. Runs on
+   the **pre-loudnorm** mix (cross-correlation is level-independent) so the cut can be taken on the
+   camera clock *before* loudnorm.
+7. **cut + loudnorm** (order matters): when cutting, `slice_pad` carves the kept region out of the
+   mix on its OWN clock (camera `t` → master `t − offset`, both offset signs), THEN `loudnorm_wav`
+   normalizes **just that region** — two-pass linear for cuts (`two_pass=cutting`), single-pass
+   dynamic for the full master. `--gain` dB then rides the final encode (post-loudnorm).
+8. **final encode + fade** (`fade_af_vf`): fades on the OUTPUT clock (output starts at 0 → fade-in
+   `st=0`, fade-out `st=out_dur−fade`). Cutting: audio is pre-cut (starts 0), video is frame-accurate
+   **input**-seek (`-ss eff_start -i video … -t out_dur`), both aligned from 0. No cut: full master
+   positioned onto the camera clock by `-itsoffset offset` (≥0) / input `-ss -offset` (<0), `-c:v copy`.
 
 **Key ordering invariants — preserve these when editing:**
 - EQ runs **before** the LUFS-match (stage 3 < stage 4), so per-track EQ boosts/cuts are
   auto-level-compensated — EQ never disturbs `--balance`. Don't move EQ after stage 4.
-- `--gain` is applied at the final encode (stage 6), after loudnorm — it deliberately can push past
-  the −1 dBTP ceiling and clip; that's the "make it louder than the target" escape hatch. It is now
-  appended to the **same** `-af` chain as the fade filters (`cut_fade_filters`) — never emit a second
+- **loudnorm runs AFTER the cut** (stage 7), on the kept region only, so a clip's loudness is set by
+  its own content — not the whole take. Don't move loudnorm before the cut (that was the old bug: a
+  quiet section came out several dB under target). Cuts use **two-pass linear** to hit the number;
+  peak-limited passages still cap at the −1 dBTP ceiling (a physical limit, documented in README).
+- `--gain` is applied at the final encode (stage 8), after loudnorm — it deliberately can push past
+  the −1 dBTP ceiling and clip; that's the "make it louder than the target" escape hatch. It is
+  appended to the **same** `-af` chain as the fade filters (`fade_af_vf`) — never emit a second
   `-af` (ffmpeg keeps only the last one, silently dropping the fades).
-- **Cut times are on the raw-camera timeline, which equals the output clock.** The mux's
-  `-itsoffset`/input-`-ss` has already shifted the master audio onto the camera clock, so a cut at
-  time `t` is a plain output-level `-ss t` — **never subtract the sync offset** (`t - offset` is a
-  double-compensation bug). Fade filter `st` values are on that same clock.
+- **Cut times are on the raw-camera timeline; camera `t` maps to master `t − offset`.** The audio is
+  pre-cut from the mix on that mapping (both offset signs) and the video is input-seeked to the same
+  `eff_start`, so both output streams start at 0 and stay aligned — **never** feed a cut back through
+  the offset a second time (double-compensation bug).
 - A cut or `--fade > 0` forces a **video re-encode** (`video_encode_args` — HDR-preserving libx265
   for 10-bit sources, else libx264); with neither, the mux stays `-c:v copy` exactly as before.
 
@@ -67,9 +77,9 @@ comments) run in this fixed order, and several correctness properties depend on 
 
 - **Inter-track** (the two mics vs each other): `--track-offset` / `--no-track-align` /
   `--max-track-offset`. Stage 2.
-- **Video** (the mix vs the camera audio): `--offset` / `--no-sync` / `--min-score`. Stage 7.
+- **Video** (the mix vs the camera audio): `--offset` / `--no-sync` / `--min-score`. Stage 6.
 
-Cut times (`--cut-start`/`--cut-end`, stage 8) are a **third**, separate thing — they crop the
+Cut times (`--cut-start`/`--cut-end`, stages 7–8) are a **third**, separate thing — they crop the
 finished output on the camera timeline; they don't align anything.
 
 ## Input resolution
