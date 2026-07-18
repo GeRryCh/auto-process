@@ -1,0 +1,11 @@
+{
+  "name": "track2",
+  "_comment": "Secondary track (scaled by --balance). Flat copy of template — edit gain_db per song.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 30,    "gain_db": 0, "q": 0.707 },
+    { "type": "low_shelf",  "freq_hz": 120,   "gain_db": 0, "q": 0.707 },
+    { "type": "peak",       "freq_hz": 400,   "gain_db": 0, "q": 1.0 },
+    { "type": "peak",       "freq_hz": 3000,  "gain_db": 0, "q": 1.0 },
+    { "type": "high_shelf", "freq_hz": 10000, "gain_db": 0, "q": 0.707 }
+  ]
+}

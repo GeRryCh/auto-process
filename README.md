@@ -134,6 +134,48 @@ Preview the raw mix with **no** creative effects:
 ./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -12 LUFS pass
 ```
 
+## EQ presets (per track)
+
+Each track can load its own equalizer curve from a preset file. Presets live in
+`auto-process/eq-presets/` and are selected **explicitly** per track:
+
+```bash
+# track1 = solo+guitar, track2 = flute+backvocals, each with a dedicated curve
+./.venv/bin/python auto_process.py songs/wild-horses \
+    --t1-eq track1 --t2-eq track2
+```
+
+`--t1-eq` / `--t2-eq` take either a **bare name** resolved against `eq-presets/`
+(`track1` → `eq-presets/track1.eq.json`) or a full **file path**. Ship with three
+neutral (flat, all-0 dB) starters: `template`, `track1`, `track2` — edit the `gain_db`
+values per song. A shelf/peak band left at `0 dB` is a no-op.
+
+### Preset format
+
+JSON, a list of bands (`eq-presets/template.eq.json` documents every type):
+
+```json
+{
+  "bands": [
+    { "type": "highpass",   "freq_hz": 30,    "gain_db": 0, "q": 0.707 },
+    { "type": "low_shelf",  "freq_hz": 120,   "gain_db": 0, "q": 0.707 },
+    { "type": "peak",       "freq_hz": 400,   "gain_db": 0, "q": 1.0 },
+    { "type": "peak",       "freq_hz": 3000,  "gain_db": 0, "q": 1.0 },
+    { "type": "high_shelf", "freq_hz": 10000, "gain_db": 0, "q": 0.707 }
+  ]
+}
+```
+
+`type` ∈ `highpass | lowpass | low_shelf | high_shelf | peak`. **Highpass/lowpass** are
+first-order (6 dB/oct) and use **only** `freq_hz`; **shelves/peaks** use `freq_hz` +
+`gain_db` + `q` (`q` defaults `0.707`).
+
+Two things worth knowing:
+- **EQ is tonal, not creative** — `--dry` (which zeroes reverb/delay/chorus/compress)
+  leaves EQ **on**. Use `--no-eq` to bypass EQ on both tracks.
+- **EQ never fights `--balance`.** The EQ runs before the LUFS-match stage, so a boost or
+  cut is auto-compensated in level — you can shape tone freely without re-tuning `--balance`.
+
 ## Balance — track2 loudness relative to track1
 
 `--gain` was a linear mix-level multiplier, but peak level ≠ perceived loudness — a track
@@ -193,10 +235,13 @@ the correlation peak is weak) or the true offset is larger than `--max-track-off
 | `--video FILE`      | video to sync+mux against (overrides discovery) |
 | `--no-video`        | force audio-only WAV output even if a video is present |
 | `-o, --out FILE`    | output path (default `<base>_master.mp4` with video, `<base>_master.wav` without) |
-| `--dry`             | disable all creative effects on both tracks (level-normalize + loudnorm still run) |
+| `--t1-eq NAME|FILE` | EQ preset for track 1 (name in `eq-presets/` or a file path); tonal, unaffected by `--dry` |
+| `--t2-eq NAME|FILE` | EQ preset for track 2 |
+| `--no-eq`           | bypass EQ on both tracks even if `--t1-eq`/`--t2-eq` are given |
+| `--dry`             | disable all creative effects on both tracks (EQ stays on; level-normalize + loudnorm still run) |
 | `--no-loudnorm`     | skip the -12 LUFS loudness pass (keep the raw mix level) |
 | `--lufs N`          | loudness target, default `-12` (a bit hotter than the -14 streaming norm) |
-| `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −14 target, may clip) |
+| `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −12 target, may clip) |
 | `--headroom-db N`   | pre-effect peak-normalize target, default `-3` (rescues 32-bit float clipping) |
 | `--offset SEC`      | manual video-sync offset (+ delays audio); skips auto-detect |
 | `--no-sync`         | mux at zero offset |

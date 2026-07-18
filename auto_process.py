@@ -18,10 +18,14 @@ Pipeline:
     1. rescue-clip normalize each track      (32-bit float peaks > 0 dBFS are pulled back)
     1b. inter-track align                     (cross-correlation; the two mics are armed at
                                                slightly different times -> trim the late one)
-    2. per-track effect chain                (compress / chorus / delay / reverb, each a percent knob)
+    2. per-track effect chain                (optional EQ preset at the head, then
+                                               compress / chorus / delay / reverb, each a percent knob)
     3. LUFS-match + balance, then mix        (--balance sets track2 loudness as %% of track1,
                                                psychoacoustic dB; both then LUFS-matched to a
-                                               common working level before mixing)
+                                               common working level before mixing. Because this
+                                               runs AFTER the effect chain, per-track EQ boosts/cuts
+                                               are auto-compensated in level — EQ freely without
+                                               disturbing --balance)
     4. loudness-normalize the mix            (ffmpeg loudnorm, default -12 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
     6. mux                                    (ffmpeg -c:v copy, replaces the camera audio;
@@ -37,6 +41,7 @@ Refs (see auto-process/*.md):
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -46,7 +51,11 @@ import tempfile
 import numpy as np
 import soundfile as sf
 import pyloudnorm as pyln
-from pedalboard import Pedalboard, Compressor, Chorus, Delay, Reverb, Gain
+from pedalboard import (Pedalboard, Compressor, Chorus, Delay, Reverb, Gain,
+                        PeakFilter, HighShelfFilter, LowShelfFilter,
+                        HighpassFilter, LowpassFilter)
+
+EQ_PRESET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eq-presets")
 
 VIDEO_EXTS = (".mov", ".mp4", ".m4v", ".mkv", ".avi")
 OUTPUT_SUFFIXES = ("_master.mp4", "_master.wav")   # tool's own outputs — never inputs
@@ -147,9 +156,60 @@ def align_pair(a, b, lag):
     return a, b
 
 
-def build_chain(reverb, delay, chorus, compress):
-    """Percent knobs (0..100) -> pedalboard chain. 0 => effect omitted."""
-    plugins = []
+def load_eq_preset(path_or_name):
+    """Resolve an EQ preset (file path or bare name from eq-presets/) -> list of pedalboard filters.
+
+    Preset is JSON: {"bands": [{"type", "freq_hz", "gain_db"?, "q"?}, ...]}.
+    type in highpass|lowpass|low_shelf|high_shelf|peak. highpass/lowpass are first-order
+    and take ONLY the cutoff frequency; shelves/peaks take gain_db + q (q default 0.707).
+    Shelf/peak bands at gain_db == 0 are skipped (a flat template is inert).
+    """
+    path = path_or_name
+    if not os.path.isfile(path):
+        name = os.path.basename(path_or_name)
+        if not name.endswith(".eq.json"):
+            name += ".eq.json"
+        path = os.path.join(EQ_PRESET_DIR, name)
+    if not os.path.isfile(path):
+        sys.exit(f"error: EQ preset not found: {path_or_name} (looked in {EQ_PRESET_DIR})")
+
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"error: cannot read EQ preset {path}: {e}")
+
+    filters = []
+    for i, band in enumerate(data.get("bands", [])):
+        btype = band.get("type")
+        freq = band.get("freq_hz")
+        if freq is None:
+            sys.exit(f"error: EQ preset {path} band {i}: missing freq_hz")
+        gain = float(band.get("gain_db", 0.0))
+        q = float(band.get("q", 0.707))
+        if btype == "highpass":
+            filters.append(HighpassFilter(cutoff_frequency_hz=freq))
+        elif btype == "lowpass":
+            filters.append(LowpassFilter(cutoff_frequency_hz=freq))
+        elif btype in ("low_shelf", "high_shelf", "peak"):
+            if gain == 0.0:
+                continue                       # flat band -> no-op, skip
+            cls = {"low_shelf": LowShelfFilter, "high_shelf": HighShelfFilter,
+                   "peak": PeakFilter}[btype]
+            filters.append(cls(cutoff_frequency_hz=freq, gain_db=gain, q=q))
+        else:
+            sys.exit(f"error: EQ preset {path} band {i}: unknown type {btype!r} "
+                     "(use highpass|lowpass|low_shelf|high_shelf|peak)")
+    return filters
+
+
+def build_chain(reverb, delay, chorus, compress, eq_filters=()):
+    """Percent knobs (0..100) -> pedalboard chain. 0 => effect omitted.
+
+    eq_filters (from load_eq_preset) are prepended at the head, before the compressor —
+    corrective/tonal EQ before dynamics.
+    """
+    plugins = list(eq_filters)
     if compress > 0:
         p = compress / 100.0
         # more percent -> harder ratio + a touch of makeup gain to hold level
@@ -227,6 +287,13 @@ def main():
         for name in ("reverb", "delay", "chorus", "compress"):
             ap.add_argument(f"--t{t}-{name}", type=float, default=None,
                             help=f"override {name} %% for track {t}")
+    # per-track EQ presets (path, or a bare name resolved against eq-presets/)
+    for t in (1, 2):
+        ap.add_argument(f"--t{t}-eq", default=None,
+                        help=f"EQ preset for track {t} (file path or name in eq-presets/); "
+                             "tonal, unaffected by --dry")
+    ap.add_argument("--no-eq", action="store_true",
+                    help="bypass EQ on both tracks even if --t1-eq/--t2-eq are given")
     ap.add_argument("--balance", type=float, default=100.0,
                     help="track2 loudness as %% of track1 (LUFS-based, psychoacoustic; "
                          "100=equal, 50=half as loud, >100=louder)")
@@ -354,20 +421,30 @@ def main():
                 late = "track2" if lag > 0 else ("track1" if lag < 0 else "none")
                 print(f"track-align: {src} offset {off_s:+.3f}s -> trimmed {late} head")
 
-        # ---- 2: per-track effect chain ----
+        # ---- 2: per-track effect chain (EQ presets at the head, then creative effects) ----
+        eq_presets = (args.t1_eq, args.t2_eq)
         wet1, wet2 = None, None
         for idx, audio in ((1, t1), (2, t2)):
+            preset = eq_presets[idx - 1]
+            if preset and not args.no_eq:
+                eq_filters = load_eq_preset(preset)
+                eq_note = f"{preset} ({len(eq_filters)} active band(s))"
+            else:
+                eq_filters = ()
+                eq_note = "none (--no-eq)" if (preset and args.no_eq) else "none"
             chain = build_chain(knob(idx, "reverb", args.reverb),
                                 knob(idx, "delay", args.delay),
                                 knob(idx, "chorus", args.chorus),
-                                knob(idx, "compress", args.compress))
+                                knob(idx, "compress", args.compress),
+                                eq_filters=eq_filters)
             wet = chain(audio, sr_out) if len(chain) else audio
             wet = to_stereo(wet)
             if idx == 1:
                 wet1 = wet
             else:
                 wet2 = wet
-            print(f"  track{idx}: reverb={knob(idx,'reverb',args.reverb):g} "
+            print(f"  track{idx}: eq={eq_note} "
+                  f"reverb={knob(idx,'reverb',args.reverb):g} "
                   f"delay={knob(idx,'delay',args.delay):g} "
                   f"chorus={knob(idx,'chorus',args.chorus):g} "
                   f"compress={knob(idx,'compress',args.compress):g}")

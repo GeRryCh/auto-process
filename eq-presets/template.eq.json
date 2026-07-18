@@ -1,0 +1,11 @@
+{
+  "name": "template",
+  "_comment": "Neutral 5-band skeleton documenting every band type. All gains 0 dB = inert until edited. type: highpass|lowpass|low_shelf|high_shelf|peak. highpass/lowpass use freq_hz only (first-order 6dB/oct); shelves/peaks use gain_db + q (q defaults 0.707). Shelf/peak bands left at gain_db 0 are skipped.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 30,    "gain_db": 0, "q": 0.707 },
+    { "type": "low_shelf",  "freq_hz": 120,   "gain_db": 0, "q": 0.707 },
+    { "type": "peak",       "freq_hz": 400,   "gain_db": 0, "q": 1.0 },
+    { "type": "peak",       "freq_hz": 3000,  "gain_db": 0, "q": 1.0 },
+    { "type": "high_shelf", "freq_hz": 10000, "gain_db": 0, "q": 0.707 }
+  ]
+}
