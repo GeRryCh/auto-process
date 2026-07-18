@@ -26,7 +26,7 @@ Pipeline:
                                                runs AFTER the effect chain, per-track EQ boosts/cuts
                                                are auto-compensated in level — EQ freely without
                                                disturbing --balance)
-    4. loudness-normalize the mix            (ffmpeg loudnorm, default -12 LUFS)
+    4. loudness-normalize the mix            (ffmpeg loudnorm, default -14 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
     6. mux                                    (ffmpeg, replaces the camera audio; -c:v copy
                                                unless a cut/fade forces a re-encode;
@@ -423,7 +423,7 @@ def main():
                     help="disable ALL creative effects on both tracks (reverb/delay/chorus/compress); "
                          "level normalize + loudnorm still applied")
     ap.add_argument("--no-loudnorm", action="store_true",
-                    help="skip the -12 LUFS loudness pass (keep the raw mix level)")
+                    help="skip the -14 LUFS loudness pass (keep the raw mix level)")
 
     ap.add_argument("--no-track-align", action="store_true",
                     help="skip inter-track alignment (mix the two tracks at sample 0)")
@@ -432,7 +432,7 @@ def main():
     ap.add_argument("--max-track-offset", type=float, default=2.0,
                     help="if detected inter-track offset exceeds this (s), warn and do NOT shift")
 
-    ap.add_argument("--lufs", type=float, default=-12.0, help="target loudness (LUFS)")
+    ap.add_argument("--lufs", type=float, default=-14.0, help="target loudness (LUFS)")
     ap.add_argument("--gain", type=float, default=0.0,
                     help="output gain in dB applied to the final master AFTER loudnorm "
                          "(0=unchanged; overrides the loudnorm target level)")

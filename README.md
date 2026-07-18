@@ -131,7 +131,7 @@ Preview the raw mix with **no** creative effects:
 
 ```bash
 ./.venv/bin/python auto_process.py songs/wild-horses --dry        # reverb/delay/chorus/compress all off
-./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -12 LUFS pass
+./.venv/bin/python auto_process.py songs/wild-horses --dry --no-loudnorm   # also skip the -14 LUFS pass
 ```
 
 ## EQ presets (per track)
@@ -291,9 +291,9 @@ what the player shows:
 | `--t2-eq NAME|FILE` | EQ preset for track 2 |
 | `--no-eq`           | bypass EQ on both tracks even if `--t1-eq`/`--t2-eq` are given |
 | `--dry`             | disable all creative effects on both tracks (EQ stays on; level-normalize + loudnorm still run) |
-| `--no-loudnorm`     | skip the -12 LUFS loudness pass (keep the raw mix level) |
-| `--lufs N`          | loudness target, default `-12` (a bit hotter than the -14 streaming norm) |
-| `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −12 target, may clip) |
+| `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
+| `--lufs N`          | loudness target, default `-14` (the streaming/Instagram normalization target; use `-12` for a hotter master) |
+| `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −14 target, may clip) |
 | `--headroom-db N`   | pre-effect peak-normalize target, default `-3` (rescues 32-bit float clipping) |
 | `--offset SEC`      | manual video-sync offset (+ delays audio); skips auto-detect |
 | `--no-sync`         | mux at zero offset |
