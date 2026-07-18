@@ -1,22 +1,24 @@
-# auto_process — video + 2 tracks → synced, mastered clip
+# auto_process — video + N tracks → synced, mastered clip
 
-Takes two `.wav` tracks and (optionally) a video, aligns the two tracks to each other,
+Takes two or more `.wav` tracks and (optionally) a video, aligns the tracks to each other,
 applies per-track effects (each a percent knob), mixes, loudness-normalizes, and — when a
 video is given — waveform-syncs the mix to it and muxes, replacing the camera audio without
 re-encoding the picture. **With no video the output is the mastered `.wav` only.**
 
-Two ways to point it at inputs:
+Point it at inputs by giving a **song directory** — it discovers the (up to 1) video + all
+`.wav` files inside. A JSON **config** (`--config`, or an auto-loaded `autoproc.json` in the
+folder) may pin specific files and set per-track knobs via its `tracks` array; there are **no
+per-track CLI flags** — every track knob lives in the config.
 
-- **Folder mode** — pass a **song directory**; it discovers the (up to 1) video + 2 `.wav`
-  files inside. Roles come from the filenames: the `.wav` whose name contains **`primary`**
-  is the reference, the one containing **`secondary`** is scaled by `--balance` (case-insensitive,
-  e.g. `primary.wav` / `secondary.wav`, or `lead_primary.wav`). If those names aren't present,
-  it falls back to **filename sort** (first = primary). The run prints which rule was used.
-- **Explicit mode** — name inputs directly with `--track1` / `--track2` / `--video`
-  (each overrides discovery). `--track1` is always the primary/reference. No directory needed.
+- **Primary track** — exactly one track is the *primary*: the alignment reference and the
+  loudness anchor every other track's `balance` is measured against. Mark it with
+  `"primary": true` in its `tracks[]` entry; with none marked, the **first** bound track is
+  primary. The run prints which track is primary and why.
+- **Track order** — config-array order first, then any remaining discovered `.wav` files
+  sorted by filename. Files not named by a config entry are still processed (with the global
+  knobs).
 
-Video is optional in both modes: none in the folder, or `--no-video`, or explicit tracks
-without `--video` → audio-only `.wav` output.
+Video is optional: none in the folder, or `--no-video` → audio-only `.wav` output.
 
 Built on the two design notes in `auto-process/`:
 - effects & normalize → [pedalboard](https://github.com/spotify/pedalboard) + ffmpeg `loudnorm`
@@ -29,11 +31,12 @@ songs/<name>/
     <anything>.MOV | .mp4      up to one video (its audio is the sync reference)
     <track A>.wav              32-bit float, mono or stereo
     <track B>.wav              32-bit float, mono or stereo
+    ...                        two or more .wav tracks
 ```
 
-Exactly **two** `.wav` files must be present. The video is **optional** — 0 or 1 (`.mov
-.mp4 .m4v .mkv .avi`); with 2+ videos, pick one via `--video`. In explicit mode
-(`--track1`/`--track2`) no directory is needed at all.
+At least **two** `.wav` files must resolve. The video is **optional** — 0 or 1 (`.mov
+.mp4 .m4v .mkv .avi`); with 2+ videos, pick one via `--video`. No directory is needed at
+all if a `--config` pins every track by an absolute `name` path.
 
 ## 1. Install the environment (one time)
 
@@ -96,15 +99,22 @@ Point it at any directory that follows the input layout:
 ./.venv/bin/python auto_process.py /path/to/any/song-dir -o /path/to/out.mp4
 ```
 
-**Explicit inputs** (no directory; `--track1` = primary/reference):
+**Pin specific files** with a config's `tracks[]` (no directory needed if the `name`s are
+absolute paths; per-track knobs and `balance` live here — see [Config files](#config-files--set-any-knob-from-json)):
+
+```json
+// mysong.cfg.json
+{
+  "tracks": [
+    { "name": "/abs/lead.wav",    "primary": true },
+    { "name": "/abs/harmony.wav", "balance": 80 }
+  ]
+}
+```
 
 ```bash
-# with a video -> synced .mp4
-./.venv/bin/python auto_process.py \
-    --track1 lead.wav --track2 harmony.wav --video clip.mov -o out.mp4
-
 # no video -> mastered .wav only
-./.venv/bin/python auto_process.py --track1 lead.wav --track2 harmony.wav --balance 80
+./.venv/bin/python auto_process.py --config mysong.cfg.json --no-video
 ```
 
 Force audio-only even when a folder has a video: add `--no-video`.
@@ -118,12 +128,13 @@ Force audio-only even when a folder has a video: add `--no-video`.
 | `--chorus N`   | chorus mix                  | 0  |
 | `--compress N` | compression amount (+makeup)| 30 |
 
-Global flags hit **both** tracks. Override one track's effects from a config file's
-`track1`/`track2` sections (reverb/delay/chorus/compress only — level is set separately by
-`--balance`, below):
+Global flags hit **every** track. Override one track's effects from a config file's
+`tracks[]` entry (reverb/delay/chorus/compress — level is set separately by `balance`, below):
 
 ```bash
-# autoproc.json: {"track1": {"reverb": 45, "delay": 20}, "track2": {"reverb": 8}}
+# autoproc.json: {"tracks": [
+#   {"name": "vocals.wav", "primary": true, "reverb": 45, "delay": 20},
+#   {"name": "guitar.wav", "reverb": 8}]}
 ./.venv/bin/python auto_process.py songs/wild-horses    # wet vocals on track 1, dry guitar on track 2
 ```
 
@@ -140,12 +151,14 @@ Each track can load its own equalizer curve from a preset file. Presets live in
 `auto-process/eq-presets/` and are selected **explicitly** per track:
 
 ```bash
-# autoproc.json: {"track1": {"eq": "track1"}, "track2": {"eq": "track2"}}
+# autoproc.json: {"tracks": [
+#   {"name": "primary.wav", "primary": true, "eq": "track1"},
+#   {"name": "secondary.wav", "eq": "track2"}]}
 # track1 = solo+guitar, track2 = flute+backvocals, each with a dedicated curve
 ./.venv/bin/python auto_process.py songs/wild-horses
 ```
 
-A track section's `eq` key takes either a **bare name** resolved against `eq-presets/`
+A track entry's `eq` key takes either a **bare name** resolved against `eq-presets/`
 (`track1` → `eq-presets/track1.eq.json`) or a full **file path**.
 
 Presets that ship:
@@ -158,7 +171,9 @@ Presets that ship:
 
 ```bash
 # the two recordings in this repo
-# autoproc.json: {"balance": 80, "track1": {"eq": "guitar-lead"}, "track2": {"eq": "flute-backing"}}
+# autoproc.json: {"tracks": [
+#   {"name": "primary.wav", "primary": true, "eq": "guitar-lead"},
+#   {"name": "secondary.wav", "balance": 80, "eq": "flute-backing"}]}
 ./.venv/bin/python auto_process.py songs/wild-horses
 ```
 
@@ -188,9 +203,9 @@ first-order (6 dB/oct) and use **only** `freq_hz`; **shelves/peaks** use `freq_h
 
 Two things worth knowing:
 - **EQ is tonal, not creative** — `--dry` (which zeroes reverb/delay/chorus/compress)
-  leaves EQ **on**. Use `--no-eq` to bypass EQ on both tracks.
-- **EQ never fights `--balance`.** The EQ runs before the LUFS-match stage, so a boost or
-  cut is auto-compensated in level — you can shape tone freely without re-tuning `--balance`.
+  leaves EQ **on**. Use `--no-eq` to bypass EQ on every track.
+- **EQ never fights `balance`.** The EQ runs before the LUFS-match stage, so a boost or
+  cut is auto-compensated in level — you can shape tone freely without re-tuning `balance`.
 
 ## Config files — set any knob from JSON
 
@@ -215,22 +230,26 @@ Copy `configs/template.cfg.json` (every knob at its default, fully commented) as
 ```json
 {
   "reverb": 40,
-  "balance": 80,
   "cut_start": "0:05",
   "cut_end": "0:35",
-  "track1": { "eq": "guitar-lead", "compress": 45 },
-  "track2": { "eq": "flute-backing" }
+  "tracks": [
+    { "name": "primary.wav",   "primary": true, "eq": "guitar-lead", "compress": 45 },
+    { "name": "secondary.wav", "balance": 80,   "eq": "flute-backing" }
+  ]
 }
 ```
 
 A config may set any of these keys (each maps to the same-named flag): global effects
-`reverb delay chorus compress`, `no_eq balance dry no_loudnorm lufs gain headroom_db`,
+`reverb delay chorus compress`, `no_eq dry no_loudnorm lufs gain headroom_db`,
 `no_track_align track_offset max_track_offset`, `offset no_sync min_score`,
-`cut_start cut_end fade`, and `suffix`. Per-track `track1` / `track2` objects take
-`reverb delay chorus compress` (override the globals for that track) and `eq` (an eq-preset
-**name or path**). A top-level `name` sets the output **basename**
+`cut_start cut_end fade`, and `suffix`. The **`tracks`** array holds one object per track,
+each optionally with `name` (a `.wav` path, or a basename matched against the folder's files),
+`primary` (bool — the alignment + loudness reference; exactly one, defaults to the first track),
+`balance` (percent of the **primary**'s loudness — not allowed on the primary itself),
+per-track effect knobs `reverb delay chorus compress` (override the globals for that track),
+and `eq` (an eq-preset **name or path**). A top-level `name` sets the output **basename**
 (`<name>_master…`), overriding the folder/track-derived name (same as `--name`; `-o` still wins).
-Any `_`-prefixed key — and `name` inside a track section — is ignored, so you can annotate freely.
+Any `_`-prefixed key is ignored, so you can annotate freely.
 
 Two things worth knowing:
 - **Booleans are one-way.** Setting `"no_eq": true` (or `dry`, `no_loudnorm`, `no_track_align`,
@@ -242,56 +261,60 @@ Two things worth knowing:
 - **`cut_start` / `cut_end`** take seconds (`10`) or a clock string (`"0:05"`, `"1:02:03"`),
   same as the flags. Unknown keys and wrong types are rejected with a clear `error:` message.
 
-## Balance — track2 loudness relative to track1
+## Balance — a track's loudness relative to the primary
 
-`--gain` was a linear mix-level multiplier, but peak level ≠ perceived loudness — a track
-peak-normalized the same as another can still sound twice as loud. `--balance` instead measures
-each track's **integrated loudness (LUFS)** after effects, matches both to a common working
-level, then applies the requested offset:
+Peak level ≠ perceived loudness — a track peak-normalized the same as another can still sound
+twice as loud. `balance` measures each track's **integrated loudness (LUFS)** after effects,
+matches every track to a common working level, then offsets each non-primary track by its
+requested percent of the **primary**'s loudness:
 
-| flag | meaning |
-|------|---------|
-| `--balance N` | track2 loudness as **%** of track1, default `100` (equal). `80` → track2 ~20% quieter (perceptually), `50` → half as loud, `>100` → track2 louder. |
+| config key | meaning |
+|------------|---------|
+| `tracks[].balance N` | that track's loudness as **%** of the primary, default `100` (equal). `80` → ~20% quieter (perceptually), `50` → half as loud, `>100` → louder. Set per non-primary track; not allowed on the primary. |
 
 The percent → dB mapping is psychoacoustic (`10·log2(balance/100)`), so the percent tracks
-how loud it *sounds*, not raw amplitude: `--balance 80` = −3.2 dB, `--balance 50` = −10 dB.
+how loud it *sounds*, not raw amplitude: `balance 80` = −3.2 dB, `balance 50` = −10 dB.
 
 ```bash
-# main track (track1) up front, second track sits at 80% of its loudness
-./.venv/bin/python auto_process.py songs/wild-horses --compress 40 --balance 80
+# autoproc.json: {"compress": 40, "tracks": [
+#   {"name": "primary.wav", "primary": true},
+#   {"name": "secondary.wav", "balance": 80}]}
+# main track up front, second track sits at 80% of its loudness
+./.venv/bin/python auto_process.py songs/wild-horses
 ```
 
 The log prints each track's measured LUFS and the dB actually applied, e.g.:
 ```
-track1: -22.3 LUFS -> +4.3 dB
+track1 (primary): -22.3 LUFS -> +4.3 dB
 track2: -32.5 LUFS -> +11.3 dB (-3.2 dB balance, 80%)
 ```
 
 Want the loudness matching to *ride on* the compressor instead of a flat gain? Increase that
-track's `compress` in a config's `track2` (or `track1`) section — heavier compression narrows
-that track's dynamic range before the LUFS match, so quiet passages get pulled up without the
-loud passages moving as much.
+track's `compress` in its `tracks[]` entry — heavier compression narrows that track's dynamic
+range before the LUFS match, so quiet passages get pulled up without the loud passages moving
+as much.
 
 ## Track alignment (automatic)
 
-The two mics are rarely armed at the exact same instant, so one `.wav` starts a few tens of
-milliseconds before the other. Because nearby mics also pick up each other's bleed, mixing
+The mics are rarely armed at the exact same instant, so each `.wav` starts a few tens of
+milliseconds off from the others. Because nearby mics also pick up each other's bleed, mixing
 them at sample 0 overlays each instrument with a slightly-delayed copy of itself — an audible
-slapback/echo. Before mixing, the tool cross-correlates the two tracks (FFT), measures that
-offset, and trims the head of the late track so they start together.
+slapback/echo. Before mixing, the tool cross-correlates every track against the **primary**
+(FFT), measures each offset, and head-trims so they all start together.
 
 This runs **automatically every time** — no manual step for normal input. On `wild-horses`
-it detected `+0.083s` and trimmed the late track; residual after alignment was ~3 ms.
+it detected `+0.083s` and trimmed the head; residual after alignment was ~3 ms.
 
 | flag | meaning |
 |------|---------|
-| *(default)*           | auto-detect + align the two tracks |
+| *(default)*           | auto-detect + align every track to the primary |
 | `--no-track-align`    | skip alignment (mix at sample 0 — old behavior) |
-| `--track-offset SEC`  | manual offset (+ = track 2 later); skips auto-detect |
-| `--max-track-offset SEC` | if the detected offset exceeds this (default `2.0`), warn and do **not** shift — guards against a bogus correlation peak |
+| `--track-offset SEC`  | manual offset (+ = the non-primary track later); **2-track runs only**; skips auto-detect |
+| `--max-track-offset SEC` | if a detected offset exceeds this (default `2.0`), warn and do **not** shift that track — guards against a bogus correlation peak |
 
 Manual `--track-offset` is only needed if the mics were fully isolated (no shared bleed, so
-the correlation peak is weak) or the true offset is larger than `--max-track-offset`.
+the correlation peak is weak) or the true offset is larger than `--max-track-offset`; it
+applies only when exactly two tracks are bound.
 
 ## Cutting & fades
 
@@ -332,13 +355,13 @@ what the player shows:
 
 | flag | meaning |
 |------|---------|
-| `--track1 FILE`     | primary/reference track (overrides folder discovery) |
-| `--track2 FILE`     | secondary track, scaled by `--balance` (overrides discovery) |
+| `--config NAME\|PATH`| processing config JSON; also carries the `tracks[]` array (files, primary, balance, per-track knobs) |
 | `--video FILE`      | video to sync+mux against (overrides discovery) |
 | `--no-video`        | force audio-only WAV output even if a video is present |
 | `-o, --out FILE`    | output path (default `<base>_master.mp4` with video, `<base>_master.wav` without) |
-| `--no-eq`           | bypass EQ on both tracks even if a config sets per-track EQ presets |
-| `--dry`             | disable all creative effects on both tracks (EQ stays on; level-normalize + loudnorm still run) |
+| `--name NAME`       | output basename (`<name>_master…`); a config's top-level `name` sets this too |
+| `--no-eq`           | bypass EQ on every track even if a config sets per-track EQ presets |
+| `--dry`             | disable all creative effects on every track (EQ stays on; level-normalize + loudnorm still run) |
 | `--no-loudnorm`     | skip the -14 LUFS loudness pass (keep the raw mix level) |
 | `--lufs N`          | loudness target, default `-14` (the streaming/Instagram normalization target; use `-12` for a hotter master) |
 | `--gain N`          | output gain in **dB** on the final master, after loudnorm (0 = unchanged; + pushes above the −14 target, may clip) |

@@ -1,31 +1,37 @@
 #!/usr/bin/env python3
-"""auto_process.py — turn a video + two audio tracks into a synced, effected clip.
+"""auto_process.py — turn a video + N audio tracks into a synced, effected clip.
 
-Inputs can come from a "song directory" (auto-discovered) OR be named explicitly with
---track1 / --track2 / --video. Explicit flags override discovery. The video is OPTIONAL:
-with a video the output is a synced .mp4; with no video (none in the dir, or --no-video,
-or explicit tracks without --video) the output is the mastered .wav only.
+Audio inputs come from a "song directory" (auto-discovered .wav files) and/or a JSON
+config's `tracks` array; every track knob lives in the config, there are no per-track
+CLI flags. The video is OPTIONAL: with a video the output is a synced .mp4; with no
+video (none in the dir, or --no-video) the output is the mastered .wav only.
 
     <song-dir>/
         <name>.MOV | .mp4 ...          up to one video (holds camera reference audio)
         <track A>.wav                  32-bit float, mono or stereo
         <track B>.wav                  32-bit float, mono or stereo
+        ...                            two or more .wav tracks
 
-    # or explicit, no directory needed:
-    auto_process.py --track1 lead.wav --track2 harmony.wav [--video clip.mov]
+    # a config's tracks[] may pin files by name and set per-track knobs:
+    auto_process.py --config warm ./song-dir
+
+Exactly one track is the PRIMARY (config `"primary": true`, else the first bound track):
+it is the alignment reference and the loudness anchor that every other track's `balance`
+is measured against.
 
 Pipeline:
     1. rescue-clip normalize each track      (32-bit float peaks > 0 dBFS are pulled back)
-    1b. inter-track align                     (cross-correlation; the two mics are armed at
-                                               slightly different times -> trim the late one)
+    1b. inter-track align                     (cross-correlation; the mics are armed at
+                                               slightly different times -> trim so all start
+                                               together, every track referenced to the primary)
     2. per-track effect chain                (optional EQ preset at the head, then
                                                compress / chorus / delay / reverb, each a percent knob)
-    3. LUFS-match + balance, then mix        (--balance sets track2 loudness as %% of track1,
-                                               psychoacoustic dB; both then LUFS-matched to a
-                                               common working level before mixing. Because this
+    3. LUFS-match + balance, then mix        (per-track `balance` sets a track's loudness as %% of
+                                               the primary, psychoacoustic dB; all then LUFS-matched
+                                               to a common working level before mixing. Because this
                                                runs AFTER the effect chain, per-track EQ boosts/cuts
                                                are auto-compensated in level — EQ freely without
-                                               disturbing --balance)
+                                               disturbing balance)
     4. loudness-normalize the mix            (ffmpeg loudnorm, default -14 LUFS)
     5. waveform-sync the mix to the video    (BBC audio-offset-finder cross-correlation)
     6. mux                                    (ffmpeg, replaces the camera audio; -c:v copy
@@ -38,9 +44,9 @@ Pipeline:
                                                never subtract the sync offset. No video: times are
                                                on the master-audio timeline, WAV trimmed + afaded)
 
-Every effect is a percent (0 = bypass, 100 = full). Global flags set both tracks;
-a JSON config's track1/track2 sections override a single track. Track 1 / Track 2 =
-the two .wav files sorted by filename.
+Every effect is a percent (0 = bypass, 100 = full). Global flags set every track;
+a config's per-track `tracks[]` entry overrides one track. Track order = config-array
+order first, then any remaining .wav files sorted by filename.
 
 Refs (see auto-process/*.md):
   * effects & normalize  -> pedalboard (Spotify) + ffmpeg loudnorm
@@ -82,7 +88,7 @@ def is_own_output(name):
 # ------------------------------------------------------------------ discovery
 def discover(song_dir):
     """Scan song_dir -> (videos, wavs) sorted lists. Counts are validated by the caller,
-    which may also override any of these with explicit --video / --track1 / --track2."""
+    which may also override the video with --video and bind wavs via a config's tracks[]."""
     entries = sorted(os.listdir(song_dir))
     wavs, videos = [], []
     for e in entries:
@@ -97,22 +103,6 @@ def discover(song_dir):
         elif low.endswith(VIDEO_EXTS):
             videos.append(p)
     return videos, wavs
-
-
-def classify_tracks(wavs):
-    """Folder-mode ordering -> (primary, secondary, how).
-
-    If exactly one .wav is named *primary* and one *secondary* (case-insensitive, substring
-    of the stem), assign those roles explicitly. Otherwise fall back to filename sort
-    (first = primary), preserving old behavior.
-    """
-    def stem(w):
-        return os.path.splitext(os.path.basename(w))[0].lower()
-    prim = [w for w in wavs if "primary" in stem(w)]
-    sec = [w for w in wavs if "secondary" in stem(w)]
-    if len(prim) == 1 and len(sec) == 1 and prim[0] != sec[0]:
-        return prim[0], sec[0], "named primary/secondary"
-    return wavs[0], wavs[1], "sorted by filename (no primary/secondary names)"
 
 
 # ------------------------------------------------------------------ dsp helpers
@@ -138,10 +128,10 @@ def _mono(audio):
 
 
 def find_track_offset(a, b, sr, max_lag_s=5.0):
-    """Sample lag between two takes of the same performance, for `align_pair`.
+    """Sample lag between two takes of the same performance, for `align_tracks`.
 
-    The two mics are armed at slightly different times. Returns the shift so that
-    align_pair(a, b, lag) makes them coincide:
+    The mics are armed at slightly different times. Returns the shift needed to make
+    them coincide:
         lag > 0  =>  b is late  (trim b's head by lag)
         lag < 0  =>  a is late  (trim a's head by -lag)
     FFT cross-correlation (fast for full-length tracks); |correlation| is used
@@ -161,17 +151,48 @@ def find_track_offset(a, b, sr, max_lag_s=5.0):
     max_lag = int(max_lag_s * sr)
     mask = np.abs(lags) <= max_lag
     k = int(lags[mask][np.argmax(np.abs(corr[mask]))])
-    # corr peak sits at k; align_pair wants +lag => trim b, so the shift is -k
+    # corr peak sits at k; aligning wants +lag => trim b, so the shift is -k
     return -k
 
 
-def align_pair(a, b, lag):
-    """Trim the head of whichever track is late so both start together."""
-    if lag > 0:
-        return a, b[lag:]          # b is late
-    if lag < 0:
-        return a[-lag:], b         # a is late
-    return a, b
+def align_tracks(tracks, primary, sr, args):
+    """Trim each track's head so all takes start together, referenced to the primary.
+
+    For every non-primary track, find_track_offset(primary, track) gives the sample lag
+    (>0 => that track is late vs the primary). The primary sits at lag 0; each track is
+    then head-trimmed by (its lag) minus (the earliest lag across the set) so the whole
+    group shares a start. Reduces to the old two-track head-trim for N=2. `--track-offset`
+    (2-track only, guarded by the caller) forces the single non-primary lag manually.
+    Mutates each tr["audio"] in place; prints one line per non-primary track.
+    """
+    manual = args.track_offset is not None
+    lags = {id(primary): 0}
+    for tr in tracks:
+        if tr is primary:
+            continue
+        if manual:
+            lag = int(round(args.track_offset * sr))
+            src = "manual"
+        else:
+            lag = find_track_offset(primary["audio"], tr["audio"], sr)
+            src = "auto"
+        off_s = lag / sr
+        label = f"track{tr['idx']} ({os.path.basename(tr['path'])})"
+        if abs(off_s) > args.max_track_offset:
+            print(f"track-align: {label} {src} offset {off_s:+.3f}s exceeds "
+                  f"--max-track-offset {args.max_track_offset}s -> NOT shifted")
+            lag = 0
+        else:
+            print(f"track-align: {label} {src} offset {off_s:+.3f}s -> aligned")
+        lags[id(tr)] = lag
+    head = -min(lags.values())
+    for tr in tracks:
+        trim = lags[id(tr)] + head
+        if trim > 0:
+            tr["audio"] = tr["audio"][trim:]
+    if head > 0:
+        print(f"track-align: primary head trimmed {head / sr:.3f}s "
+              "(a track started earlier)")
 
 
 def load_eq_preset(path_or_name):
@@ -388,27 +409,27 @@ def _fmt_num(v):
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
-def config_slug(args):
+def config_slug(args, tracks):
     """Deterministic kebab-case slug of only the non-default audio-config knobs, so a
     plain run stays a clean `_master` and a tweaked run's filename documents the tweak.
+    Per-track tokens are keyed by 1-based track index (t2bal90, t1eq-guitar-lead).
     No network/API call -- always available, used as the --suffix sgpt fallback too."""
     parts = []
     for name, default in (("reverb", 25.0), ("delay", 0.0), ("chorus", 0.0), ("compress", 30.0)):
         v = getattr(args, name)
         if v != default:
             parts.append(f"{name[:3]}{_fmt_num(v)}")
-    for t in (1, 2):
+    for tr in tracks:
+        i, spec = tr["idx"], tr["spec"]
         for name in ("reverb", "delay", "chorus", "compress"):
-            v = getattr(args, f"t{t}_{name}")
-            if v is not None:
-                parts.append(f"t{t}{name[:3]}{_fmt_num(v)}")
-        eq = getattr(args, f"t{t}_eq")
-        if eq:
-            parts.append(f"t{t}eq-{os.path.splitext(os.path.basename(eq))[0]}")
+            if name in spec:
+                parts.append(f"t{i}{name[:3]}{_fmt_num(spec[name])}")
+        if spec.get("eq"):
+            parts.append(f"t{i}eq-{os.path.splitext(os.path.basename(spec['eq']))[0]}")
+        if "balance" in spec and spec["balance"] != 100.0:
+            parts.append(f"t{i}bal{_fmt_num(spec['balance'])}")
     if args.no_eq:
         parts.append("noeq")
-    if args.balance != 100.0:
-        parts.append(f"bal{_fmt_num(args.balance)}")
     if args.dry:
         parts.append("dry")
     if args.no_loudnorm:
@@ -427,14 +448,14 @@ def config_slug(args):
         parts.append("cut")
     if args.fade is not None and args.fade != 0.75:   # 0.75 is the implicit cutting default
         parts.append(f"fade{_fmt_num(args.fade)}")
-    return "-".join(parts)[:40]
+    return "-".join(parts)[:40].rstrip("-")           # 40-char cap may sever mid-token
 
 
-def sgpt_slug(args):
+def sgpt_slug(args, tracks):
     """LLM-generated slug via the `sgpt` CLI, describing only the non-default knobs.
     Degrades silently (missing binary, nonzero exit, timeout, empty/unusable reply) --
-    caller falls back to config_slug(args). Never raises."""
-    tokens = config_slug(args)
+    caller falls back to config_slug(args, tracks). Never raises."""
+    tokens = config_slug(args, tracks)
     if not tokens:
         return ""
     if not shutil.which("sgpt"):
@@ -481,7 +502,7 @@ def find_sync_offset(video, master_wav, tmp):
 # resolve a bare name against configs/ or take a literal path, load JSON, validate,
 # hand back a {dest: value} dict for ap.set_defaults(). Explicit CLI flags still win
 # (they override the injected defaults); config booleans are one-way, like the flags.
-CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "balance", "lufs", "gain",
+CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "lufs", "gain",
                    "headroom_db", "track_offset", "max_track_offset", "offset",
                    "min_score", "fade")
 CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync")
@@ -510,10 +531,48 @@ def _cfg_num(path, key, v):
     return float(v)
 
 
+def _cfg_track(path, idx, obj):
+    """One config tracks[] entry -> validated spec dict (only keys present are kept).
+    Effect knobs + balance -> float; eq/name -> str; primary -> bool; '_'-prefixed keys
+    are ignored annotations. balance is a positive percent of the primary's loudness."""
+    if not isinstance(obj, dict):
+        sys.exit(f"error: config {path}: tracks[{idx}] must be an object")
+    spec = {}
+    for k, v in obj.items():
+        if k.startswith("_"):
+            continue
+        if k in CONFIG_TRACK_NUM_KEYS:
+            spec[k] = _cfg_num(path, f"tracks[{idx}].{k}", v)
+        elif k == "balance":
+            b = _cfg_num(path, f"tracks[{idx}].balance", v)
+            if b <= 0:
+                sys.exit(f"error: config {path}: tracks[{idx}].balance must be a "
+                         f"positive percent, got {v!r}")
+            spec["balance"] = b
+        elif k == "eq":
+            if not isinstance(v, str):
+                sys.exit(f"error: config {path}: tracks[{idx}].eq must be an eq-preset "
+                         f"name or path (string), got {v!r}")
+            spec["eq"] = v
+        elif k == "name":
+            if not isinstance(v, str):
+                sys.exit(f"error: config {path}: tracks[{idx}].name must be a file "
+                         f"path or name (string), got {v!r}")
+            spec["name"] = v
+        elif k == "primary":
+            if not isinstance(v, bool):
+                sys.exit(f"error: config {path}: tracks[{idx}].primary must be true/false, got {v!r}")
+            spec["primary"] = v
+        else:
+            sys.exit(f"error: config {path}: tracks[{idx}]: unknown key {k!r} "
+                     "(use name|primary|balance|reverb|delay|chorus|compress|eq)")
+    return spec
+
+
 def load_config(path):
-    """Config JSON -> {argparse dest: value}, fully validated. All errors exit via
-    sys.exit('error: config <path>: ...'). Ignores 'name' and any '_'-prefixed key
-    (top level and inside track sections), matching the eq-preset template convention."""
+    """Config JSON -> (defaults {argparse dest: value}, tracks [spec dict]), fully
+    validated. All errors exit via sys.exit('error: config <path>: ...'). Ignores
+    top-level 'name' as the output basename and any '_'-prefixed key (annotations)."""
     try:
         with open(path) as f:
             data = json.load(f)
@@ -523,12 +582,23 @@ def load_config(path):
         sys.exit(f"error: config {path}: top level must be a JSON object")
 
     valid = (set(CONFIG_NUM_KEYS) | set(CONFIG_BOOL_KEYS) | set(CONFIG_TIME_KEYS)
-             | {"name", "suffix", "track1", "track2"})
+             | {"name", "suffix", "tracks"})
     out = {}
+    tracks = []
     for key, v in data.items():
         if key.startswith("_"):
             continue
-        if key == "name":                    # -> output basename (dest 'name')
+        if key in ("track1", "track2"):      # migration hint for the old schema
+            sys.exit(f"error: config {path}: 'track1'/'track2' sections were replaced by "
+                     "a 'tracks' array of track objects — see configs/template.cfg.json")
+        if key == "balance":
+            sys.exit(f"error: config {path}: top-level 'balance' moved into a track entry: "
+                     '"tracks": [{...}, {"balance": N}] (percent of the primary track\'s loudness)')
+        if key == "tracks":
+            if not isinstance(v, list):
+                sys.exit(f"error: config {path}: tracks must be an array of track objects")
+            tracks = [_cfg_track(path, i, obj) for i, obj in enumerate(v)]
+        elif key == "name":                  # -> output basename (dest 'name')
             if not isinstance(v, str):
                 sys.exit(f"error: config {path}: name must be a string, got {v!r}")
             out["name"] = v
@@ -552,37 +622,109 @@ def load_config(path):
             if v not in ("config", "sgpt", "none"):
                 sys.exit(f"error: config {path}: suffix must be config|sgpt|none, got {v!r}")
             out[key] = v
-        elif key in ("track1", "track2"):
-            t = key[-1]
-            if not isinstance(v, dict):
-                sys.exit(f"error: config {path}: {key} must be an object")
-            for tk, tv in v.items():
-                if tk == "name" or tk.startswith("_"):
-                    continue
-                if tk in CONFIG_TRACK_NUM_KEYS:
-                    out[f"t{t}_{tk}"] = _cfg_num(path, f"{key}.{tk}", tv)
-                elif tk == "eq":
-                    if not isinstance(tv, str):
-                        sys.exit(f"error: config {path}: {key}.eq must be an eq-preset "
-                                 f"name or path (string), got {tv!r}")
-                    out[f"t{t}_eq"] = tv
-                else:
-                    sys.exit(f"error: config {path}: {key}: unknown key {tk!r} "
-                             "(use reverb|delay|chorus|compress|eq)")
         else:
             sys.exit(f"error: config {path}: unknown key {key!r} "
                      f"(valid: {', '.join(sorted(valid))})")
-    return out
+    return out, tracks
+
+
+# ------------------------------------------------------------------ track binding
+def bind_tracks(cfg_tracks, wavs_d, song_dir, cfg_path):
+    """Resolve config tracks[] + discovered .wav files -> (ordered tracks, primary).
+
+    Each bound track is {"idx": 1-based, "path": abspath, "spec": {...}, "primary": bool}.
+    Named entries claim a matching file; unnamed entries bind positionally to the remaining
+    sorted wavs; any leftover wavs become default (empty-spec) tracks. Exactly one primary
+    (config primary:true, else the first bound track); balance on the primary is an error.
+    All failures exit via sys.exit('error: ...')."""
+    cfg_dir = os.path.dirname(cfg_path) if cfg_path else None
+    pool = list(wavs_d)                        # unclaimed discovered wavs, in sorted order
+    claimed = {}                              # realpath -> config idx, for dup detection
+
+    def _resolve_name(idx, name):
+        tried = []
+        if os.path.isabs(name):               # a. literal absolute path
+            tried.append(name)
+            if os.path.isfile(name):
+                return os.path.abspath(name)
+        want = name if name.lower().endswith(".wav") else name + ".wav"
+        for w in pool:                        # b. basename match among discovered wavs
+            if os.path.basename(w) == want:
+                return w
+        if song_dir:                          # c. relative to song_dir
+            cand = os.path.join(song_dir, want)
+            tried.append(cand)
+            if os.path.isfile(cand):
+                return os.path.abspath(cand)
+        if cfg_dir:                           # d. relative to the config file's directory
+            cand = os.path.join(cfg_dir, want)
+            tried.append(cand)
+            if os.path.isfile(cand):
+                return os.path.abspath(cand)
+        hint = ", ".join(tried) or "no basename match among discovered wavs"
+        sys.exit(f"error: config {cfg_path}: tracks[{idx}]: track file not found: "
+                 f"{name} (tried: {hint})")
+
+    resolved = []                             # [spec, path] in config-array order
+    unnamed = []                              # (config idx, resolved-list index)
+    for i, spec in enumerate(cfg_tracks):
+        if "name" in spec:
+            path = _resolve_name(i, spec["name"])
+            rp = os.path.realpath(path)
+            if rp in claimed:
+                sys.exit(f"error: config {cfg_path}: tracks[{i}] and tracks[{claimed[rp]}] "
+                         f"resolve to the same file: {path}")
+            claimed[rp] = i
+            if path in pool:
+                pool.remove(path)
+            resolved.append([spec, path])
+        else:
+            resolved.append([spec, None])     # filled by the positional pass
+            unnamed.append((i, len(resolved) - 1))
+
+    if len(unnamed) > len(pool):
+        where = song_dir or "(no song_dir given)"
+        sys.exit(f"error: {len(unnamed)} config track entr"
+                 f"{'y' if len(unnamed) == 1 else 'ies'} without 'name' but only "
+                 f"{len(pool)} unclaimed .wav file(s) in {where}")
+    for (i, ri), w in zip(unnamed, pool):
+        resolved[ri][1] = w
+    pool = pool[len(unnamed):]                # leftovers not consumed positionally
+    for w in pool:                            # extras processed with default (global) knobs
+        resolved.append([{}, w])
+
+    tracks = [{"idx": n, "path": path, "spec": spec, "primary": bool(spec.get("primary"))}
+              for n, (spec, path) in enumerate(resolved, 1)]
+    if len(tracks) < 2:
+        sys.exit(f"error: need at least 2 tracks, got {len(tracks)}")
+
+    primaries = [t for t in tracks if t["primary"]]
+    if len(primaries) > 1:
+        sys.exit(f"error: config {cfg_path}: more than one track marked primary")
+    if primaries:
+        primary, why = primaries[0], "marked primary in config"
+    else:
+        primary, why = tracks[0], "default: first track"
+        primary["primary"] = True
+
+    for t in tracks:
+        if t["primary"] and "balance" in t["spec"]:
+            sys.exit(f"error: config {cfg_path}: 'balance' on the primary track "
+                     f"(track{t['idx']}) is meaningless (balance is percent of the "
+                     "primary's loudness); remove it or mark another track primary")
+
+    print(f"track order: track{primary['idx']} is primary ({why})")
+    return tracks, primary
 
 
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser(
-        description="Sync + master a video with two audio tracks. Effects are percents (0=off,100=full).",
+        description="Sync + master a video with N audio tracks. Effects are percents (0=off,100=full).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("song_dir", nargs="?",
-                    help="directory holding up to 1 video + 2 .wav tracks "
-                         "(optional if --track1/--track2 given)")
+                    help="directory holding up to 1 video + two or more .wav tracks "
+                         "(optional if a --config supplies all tracks by name)")
     ap.add_argument("-o", "--out",
                     help="output file (default <base>_master[_<suffix>].mp4 with video, "
                          "<base>_master[_<suffix>].wav without; exact path given here may "
@@ -603,37 +745,28 @@ def main():
                          "still win. A <song_dir>/autoproc.json is auto-loaded when present; "
                          "--config overrides it. Does not set input/output paths or --keep-temp.")
     # explicit input selectors (override folder discovery)
-    ap.add_argument("--track1", help="primary/reference track (overrides discovery)")
-    ap.add_argument("--track2", help="secondary track, scaled by --balance (overrides discovery)")
     ap.add_argument("--video", help="video file to sync+mux against (overrides discovery)")
     ap.add_argument("--no-video", action="store_true",
                     help="force audio-only output (WAV) even if a video is present")
 
-    # global effect knobs (apply to both tracks unless overridden)
+    # global effect knobs (apply to every track unless a config tracks[] entry overrides it)
     for name, default in (("reverb", 25), ("delay", 0), ("chorus", 0), ("compress", 30)):
         ap.add_argument(f"--{name}", type=float, default=default,
-                        help=f"{name} amount %% for both tracks")
-    # per-track overrides are config-only (track1/track2 sections); seed the dests so
-    # config_slug/knob/pipeline getattr's resolve to None on a plain run
-    ap.set_defaults(**{f"t{t}_{name}": None
-                       for t in (1, 2)
-                       for name in ("reverb", "delay", "chorus", "compress", "eq")})
+                        help=f"{name} amount %% for every track")
     ap.add_argument("--no-eq", action="store_true",
-                    help="bypass EQ on both tracks even if a config sets per-track EQ presets")
-    ap.add_argument("--balance", type=float, default=100.0,
-                    help="track2 loudness as %% of track1 (LUFS-based, psychoacoustic; "
-                         "100=equal, 50=half as loud, >100=louder)")
+                    help="bypass EQ on every track even if a config sets per-track EQ presets")
 
     ap.add_argument("--dry", action="store_true",
-                    help="disable ALL creative effects on both tracks (reverb/delay/chorus/compress); "
+                    help="disable ALL creative effects on every track (reverb/delay/chorus/compress); "
                          "level normalize + loudnorm still applied")
     ap.add_argument("--no-loudnorm", action="store_true",
                     help="skip the -14 LUFS loudness pass (keep the raw mix level)")
 
     ap.add_argument("--no-track-align", action="store_true",
-                    help="skip inter-track alignment (mix the two tracks at sample 0)")
+                    help="skip inter-track alignment (mix every track at sample 0)")
     ap.add_argument("--track-offset", type=float, default=None,
-                    help="manual inter-track offset in seconds (+ = track2 later); skips auto-detect")
+                    help="manual inter-track offset in seconds (+ = the non-primary track "
+                         "later); 2-track runs only; skips auto-detect")
     ap.add_argument("--max-track-offset", type=float, default=2.0,
                     help="if detected inter-track offset exceeds this (s), warn and do NOT shift")
 
@@ -665,6 +798,7 @@ def main():
 
     # ---- config file: merge as defaults, then re-parse so explicit flags win ----
     cfg_path = None
+    cfg_tracks = []
     if args.config:
         cfg_path = resolve_config_path(args.config)
     elif args.song_dir and os.path.isdir(args.song_dir):
@@ -672,7 +806,8 @@ def main():
         if os.path.isfile(cand):
             cfg_path = cand
     if cfg_path:
-        ap.set_defaults(**load_config(cfg_path))
+        defaults, cfg_tracks = load_config(cfg_path)
+        ap.set_defaults(**defaults)
         args = ap.parse_args()           # pass 2: config values are now the defaults
         print(f"config: {cfg_path}")
 
@@ -697,22 +832,13 @@ def main():
 
     videos_d, wavs_d = (discover(song_dir) if song_dir else ([], []))
 
-    # ---- resolve the two tracks (explicit --track1/--track2 override discovery) ----
-    if args.track1 or args.track2:
-        if not (args.track1 and args.track2):
-            sys.exit("error: --track1 and --track2 must both be given")
-        wav1, wav2 = os.path.abspath(args.track1), os.path.abspath(args.track2)
-    elif song_dir:
-        if len(wavs_d) != 2:
-            sys.exit(f"error: expected exactly 2 .wav tracks in {song_dir}, found "
-                     f"{len(wavs_d)}: {[os.path.basename(w) for w in wavs_d]}")
-        wav1, wav2, how = classify_tracks(wavs_d)
-        print(f"track order: {how}")
-    else:
-        sys.exit("error: give a song_dir or --track1/--track2")
-    for w in (wav1, wav2):
-        if not os.path.isfile(w):
-            sys.exit(f"error: track not found: {w}")
+    # ---- resolve the tracks (config tracks[] bind to discovered wavs; extras kept) ----
+    if not song_dir and not any("name" in s for s in cfg_tracks):
+        sys.exit("error: give a song_dir or a config with named tracks")
+    tracks, primary = bind_tracks(cfg_tracks, wavs_d, song_dir, cfg_path)
+    if args.track_offset is not None and len(tracks) != 2:
+        sys.exit(f"error: --track-offset applies only to 2-track runs "
+                 f"({len(tracks)} tracks bound)")
 
     # ---- resolve the video (optional; none => audio-only WAV output) ----
     if args.no_video:
@@ -743,9 +869,9 @@ def main():
     # ---- output path (mp4 with video, wav without) ----
     if song_dir:
         base_dir, base_name = song_dir, os.path.basename(song_dir)
-    else:
-        base_dir = os.path.dirname(wav1) or "."
-        base_name = os.path.splitext(os.path.basename(wav1))[0]
+    else:                                    # no song_dir: base on the primary track
+        base_dir = os.path.dirname(primary["path"]) or "."
+        base_name = os.path.splitext(os.path.basename(primary["path"]))[0]
     if args.name:                            # --name / config "name" overrides the derived base
         base_name = args.name
     ext = ".mp4" if video else ".wav"
@@ -755,20 +881,21 @@ def main():
         if args.suffix == "none":
             slug = ""
         elif args.suffix == "sgpt":
-            slug = sgpt_slug(args) or config_slug(args)   # silent fallback if sgpt unavailable
+            slug = sgpt_slug(args, tracks) or config_slug(args, tracks)   # silent fallback
         else:                               # "config" (default)
-            slug = config_slug(args)
+            slug = config_slug(args, tracks)
         stem = base_name + OUTPUT_MARKER + (f"_{slug}" if slug else "")
         out = unique_path(os.path.join(base_dir, stem + ext))   # never clobber a prior render
 
     print(f"video : {os.path.basename(video) if video else '(none — audio-only WAV)'}")
-    print(f"track1: {os.path.basename(wav1)}")
-    print(f"track2: {os.path.basename(wav2)}")
+    for tr in tracks:
+        tag = " [primary]" if tr["primary"] else ""
+        print(f"track{tr['idx']}: {os.path.basename(tr['path'])}{tag}")
 
-    def knob(track_idx, name, glob):
+    def knob(spec, name, glob):
         if args.dry and name in ("reverb", "delay", "chorus", "compress"):
             return 0.0                       # --dry forces every creative effect off
-        v = getattr(args, f"t{track_idx}_{name}")
+        v = spec.get(name)
         return glob if v is None else v
 
     if args.dry:
@@ -777,78 +904,61 @@ def main():
     tmp = tempfile.mkdtemp(prefix="autoproc_", dir=song_dir if args.keep_temp else None)
     try:
         # ---- 1: rescue-clip normalize each track ----
-        tracks = []
         sr_out = None
-        for idx, wav in ((1, wav1), (2, wav2)):
-            audio, sr = sf.read(wav, dtype="float32")
+        for tr in tracks:
+            audio, sr = sf.read(tr["path"], dtype="float32")
             sr_out = sr_out or sr
             if sr != sr_out:
                 sys.exit(f"error: sample-rate mismatch ({sr} vs {sr_out}); resample first")
-            tracks.append(peak_normalize(audio, args.headroom_db))
-        t1, t2 = tracks
+            tr["audio"] = peak_normalize(audio, args.headroom_db)
 
         # ---- 1b: inter-track align (mics armed at different times) ----
         if args.no_track_align:
             print("track-align: skipped (--no-track-align)")
         else:
-            if args.track_offset is not None:
-                lag = int(round(args.track_offset * sr_out))
-                src = "manual"
-            else:
-                lag = find_track_offset(t1, t2, sr_out)
-                src = "auto"
-            off_s = lag / sr_out
-            if abs(off_s) > args.max_track_offset:
-                print(f"track-align: {src} offset {off_s:+.3f}s exceeds "
-                      f"--max-track-offset {args.max_track_offset}s -> NOT shifted")
-            else:
-                t1, t2 = align_pair(t1, t2, lag)
-                late = "track2" if lag > 0 else ("track1" if lag < 0 else "none")
-                print(f"track-align: {src} offset {off_s:+.3f}s -> trimmed {late} head")
+            align_tracks(tracks, primary, sr_out, args)
 
         # ---- 2: per-track effect chain (EQ presets at the head, then creative effects) ----
-        eq_presets = (args.t1_eq, args.t2_eq)
-        wet1, wet2 = None, None
-        for idx, audio in ((1, t1), (2, t2)):
-            preset = eq_presets[idx - 1]
+        for tr in tracks:
+            spec = tr["spec"]
+            preset = spec.get("eq")
             if preset and not args.no_eq:
                 eq_filters = load_eq_preset(preset)
                 eq_note = f"{preset} ({len(eq_filters)} active band(s))"
             else:
                 eq_filters = ()
                 eq_note = "none (--no-eq)" if (preset and args.no_eq) else "none"
-            chain = build_chain(knob(idx, "reverb", args.reverb),
-                                knob(idx, "delay", args.delay),
-                                knob(idx, "chorus", args.chorus),
-                                knob(idx, "compress", args.compress),
+            chain = build_chain(knob(spec, "reverb", args.reverb),
+                                knob(spec, "delay", args.delay),
+                                knob(spec, "chorus", args.chorus),
+                                knob(spec, "compress", args.compress),
                                 eq_filters=eq_filters)
-            wet = chain(audio, sr_out) if len(chain) else audio
-            wet = to_stereo(wet)
-            if idx == 1:
-                wet1 = wet
-            else:
-                wet2 = wet
-            print(f"  track{idx}: eq={eq_note} "
-                  f"reverb={knob(idx,'reverb',args.reverb):g} "
-                  f"delay={knob(idx,'delay',args.delay):g} "
-                  f"chorus={knob(idx,'chorus',args.chorus):g} "
-                  f"compress={knob(idx,'compress',args.compress):g}")
+            wet = chain(tr["audio"], sr_out) if len(chain) else tr["audio"]
+            tr["wet"] = to_stereo(wet)
+            print(f"  track{tr['idx']}: eq={eq_note} "
+                  f"reverb={knob(spec,'reverb',args.reverb):g} "
+                  f"delay={knob(spec,'delay',args.delay):g} "
+                  f"chorus={knob(spec,'chorus',args.chorus):g} "
+                  f"compress={knob(spec,'compress',args.compress):g}")
 
-        # ---- 3: LUFS-match both tracks to a common working level, then apply --balance ----
+        # ---- 3: LUFS-match every track to a common working level, then apply per-track balance ----
         WORK_LUFS = -18.0
-        l1, l2 = lufs(wet1, sr_out), lufs(wet2, sr_out)
-        g1_db = 0.0 if not np.isfinite(l1) else (WORK_LUFS - l1)
-        g2_db = 0.0 if not np.isfinite(l2) else (WORK_LUFS - l2)
-        balance_db = 10.0 * np.log2(max(args.balance, 1e-6) / 100.0)
-        g2_db += balance_db
-        wet1 = wet1 * (10.0 ** (g1_db / 20.0))
-        wet2 = wet2 * (10.0 ** (g2_db / 20.0))
-        print(f"  track1: {l1:.1f} LUFS -> {g1_db:+.1f} dB")
-        print(f"  track2: {l2:.1f} LUFS -> {g2_db:+.1f} dB "
-              f"({balance_db:+.1f} dB balance, {args.balance:g}%)")
+        for tr in tracks:
+            lv = lufs(tr["wet"], sr_out)
+            g_db = 0.0 if not np.isfinite(lv) else (WORK_LUFS - lv)
+            if tr["primary"]:
+                tr["wet"] = tr["wet"] * (10.0 ** (g_db / 20.0))
+                print(f"  track{tr['idx']} (primary): {lv:.1f} LUFS -> {g_db:+.1f} dB")
+            else:
+                bal = tr["spec"].get("balance", 100.0)
+                bal_db = 10.0 * np.log2(max(bal, 1e-6) / 100.0)
+                g_db += bal_db
+                tr["wet"] = tr["wet"] * (10.0 ** (g_db / 20.0))
+                print(f"  track{tr['idx']}: {lv:.1f} LUFS -> {g_db:+.1f} dB "
+                      f"({bal_db:+.1f} dB balance, {bal:g}%)")
 
         # ---- 4: mix (align lengths, sum, prevent clip) ----
-        rendered = (wet1, wet2)
+        rendered = [tr["wet"] for tr in tracks]
         n = max(len(w) for w in rendered)
         mix = np.zeros((n, 2), dtype=np.float32)
         for wet in rendered:

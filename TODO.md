@@ -2,4 +2,11 @@
 - [x] Do not rewrite output but always save as an additional output; use `sgpt` to come up w/ suffix name based on audio-configurations.
 - [x] Create JSON configuration alternative for more convenient alternations especially for track related configuration. Reference eq-presets 
 - [x] Drop -tx-* commande arguments support. Now configurable only from json configuration file.
-- [ ] Support multiple tracks: instead track1, track2 - an array of tracks. introduce `primary: bool` track param. Move `balance` to be a track param either - all related to a track mark w/ primary; auto-detection(folder)-mode: stop looking for primary/secondary. add `name` track param pointing to a particular track to process (path).
+- [x] Support multiple tracks: instead track1, track2 - an array of tracks. introduce `primary: bool` track param. Move `balance` to be a track param either - all related to a track mark w/ primary; auto-detection(folder)-mode: stop looking for primary/secondary. add `name` track param pointing to a particular track to process (path).
+- [ ] Use issue researcher; I use Lavalier II w/ RODE Wireless Pro. Generate 2 new eq-presets for acuostic guitar and vocals.
+- [ ] Make sure all global sound process arguments (reverb/chorus etc.) default to 0.
+- [ ] Refactor:
+    - initialize a python app. 
+    - split to logical files (audio/video processing) put into an appropriate src folder. 
+    - advice w/ issue researcher/context7 mcp
+    

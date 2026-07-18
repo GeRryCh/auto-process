@@ -4,10 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`auto_process.py` — a single-file CLI that turns **two audio tracks + (optionally) a video** into
-one synced, mastered clip for Instagram. Two mics of the same live performance are aligned to each
-other, effected, LUFS-matched, mixed, loudness-normalized, then (if a video is given) waveform-synced
-to the camera and muxed. No video → the mastered `.wav` is the output.
+`auto_process.py` — a single-file CLI that turns **N audio tracks (≥2) + (optionally) a video** into
+one synced, mastered clip for Instagram. Multiple mics of the same live performance are aligned to a
+designated **primary** track, effected, LUFS-matched, mixed, loudness-normalized, then (if a video is
+given) waveform-synced to the camera and muxed. No video → the mastered `.wav` is the output. Track
+files and per-track knobs come **only** from a JSON config's `tracks[]` array + folder discovery —
+there are no per-track CLI flags.
 
 ## Running it — venv invocation is the sharp edge
 
@@ -35,13 +37,15 @@ Everything happens in `main()`; the numbered stages (see the module docstring + 
 comments) run in this fixed order, and several correctness properties depend on the ordering:
 
 1. **peak-normalize** each track to `--headroom-db` (rescues 32-bit-float clipping).
-2. **inter-track align** (`find_track_offset` FFT cross-correlation → `align_pair` trims the late
-   mic's head). The two mics arm at slightly different times; mixing at sample 0 causes slapback.
+2. **inter-track align** (`align_tracks`: per non-primary track `find_track_offset` FFT
+   cross-correlation vs the **primary**, then a common head-trim so all start together; reduces to
+   the old two-track trim for N=2). The mics arm at slightly different times; mixing at sample 0
+   causes slapback.
 3. **per-track effect chain** (`build_chain`): **EQ preset filters first**, then compress/chorus/
    delay/reverb.
-4. **LUFS-match + `--balance`**: both tracks measured (`lufs()`, BS.1770 via pyloudnorm), pulled to
-   a common `WORK_LUFS`, then track2 offset by `--balance` (percent→dB is psychoacoustic,
-   `10·log2(balance/100)`).
+4. **LUFS-match + per-track `balance`**: every track measured (`lufs()`, BS.1770 via pyloudnorm),
+   pulled to a common `WORK_LUFS`; the primary stays there, each non-primary is offset by its own
+   `balance` (percent of the primary's loudness; percent→dB is psychoacoustic, `10·log2(balance/100)`).
 5. **mix** (sum, prevent clip) → `master_wav`.
 6. **video sync** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists. Runs on
    the **pre-loudnorm** mix (cross-correlation is level-independent) so the cut can be taken on the
@@ -57,7 +61,7 @@ comments) run in this fixed order, and several correctness properties depend on 
 
 **Key ordering invariants — preserve these when editing:**
 - EQ runs **before** the LUFS-match (stage 3 < stage 4), so per-track EQ boosts/cuts are
-  auto-level-compensated — EQ never disturbs `--balance`. Don't move EQ after stage 4.
+  auto-level-compensated — EQ never disturbs a track's `balance`. Don't move EQ after stage 4.
 - **loudnorm runs AFTER the cut** (stage 7), on the kept region only, so a clip's loudness is set by
   its own content — not the whole take. Don't move loudnorm before the cut (that was the old bug: a
   quiet section came out several dB under target). Cuts use **two-pass linear** to hit the number;
@@ -75,7 +79,7 @@ comments) run in this fixed order, and several correctness properties depend on 
 
 ## Two independent sync stages (don't conflate)
 
-- **Inter-track** (the two mics vs each other): `--track-offset` / `--no-track-align` /
+- **Inter-track** (each mic vs the primary): `--track-offset` (2-track runs only) / `--no-track-align` /
   `--max-track-offset`. Stage 2.
 - **Video** (the mix vs the camera audio): `--offset` / `--no-sync` / `--min-score`. Stage 6.
 
@@ -84,20 +88,34 @@ finished output on the camera timeline; they don't align anything.
 
 ## Input resolution
 
-Two modes, resolved at the top of `main()`:
-- **Folder mode**: positional `song_dir` → `discover()` scans for exactly 2 `.wav` + ≤1 video.
-  `classify_tracks()` assigns roles: filenames containing `primary`/`secondary` win; else filename
-  sort (first = primary/track1).
-- **Explicit mode**: `--track1`/`--track2`/`--video` override discovery; no directory needed.
-  `--no-video` forces audio-only WAV even if a video is present.
+`bind_tracks(cfg_tracks, wavs_d, song_dir, cfg_path)` resolves the ordered track list + the
+single primary, from folder discovery (`discover()` scans for `.wav`s + ≤1 video) and the config's
+`tracks[]`:
+- A `tracks[]` entry with **`name`** claims a file: absolute path → basename match among discovered
+  wavs (append `.wav` if extensionless) → relative to `song_dir` → relative to the config's dir. A
+  matched discovered wav is removed from the positional pool; two entries → same file is an error.
+- Entries **without** `name` bind, in array order, to the remaining sorted wavs (too few → error).
+- **Leftover** discovered wavs become default (empty-spec) tracks — a zero-config folder just
+  processes every wav on the globals; a folder with more wavs than config entries keeps the extras.
+- **Order/numbering** (1-based, `tr["idx"]`, used in prints + slug): config-array order first, then
+  leftover wavs sorted. No filename primary/secondary sniffing anymore.
+- **Primary**: exactly one; `"primary": true` marks it, else the first bound track. >1 → error.
+  `balance` on the primary → error (it's percent of the primary's own loudness).
+- **song_dir optional** when every entry has a resolvable `name`; ≥2 tracks must result.
+- Bound tracks are dicts `{"idx", "path", "spec", "primary"}`, enriched with `"audio"` (stage 1)
+  and `"wet"` (stage 2) as the pipeline runs.
+
+`--track-offset` is guarded to **exactly-2-track** runs (errors otherwise). `--video` still overrides
+video discovery; `--no-video` forces audio-only WAV.
 
 Output: `<base>_master[_<suffix>].mp4` with video, `<base>_master[_<suffix>].wav` without,
-unless `-o`/`--out` gives an exact path (which may overwrite). `--suffix` controls the
-`<suffix>`: `config` (default) is a deterministic slug of non-default knobs (`rev40-bal80`,
-no API call), `sgpt` asks the `sgpt` CLI for a name (silently falls back to `config` if
-`sgpt`/network is unavailable), `none` drops the suffix. A run with all-default knobs gets
-no suffix either way. Regardless of `--suffix`, `unique_path()` appends `-2`, `-3`, … if the
-target already exists — **auto-named output is never overwritten**, only `-o` can clobber.
+unless `-o`/`--out` gives an exact path (which may overwrite). `<base>` = folder name (folder mode)
+or the **primary** track's stem (no song_dir); `--name`/config `name` override. `--suffix` controls
+the `<suffix>`: `config` (default) is a deterministic slug of non-default knobs (per-track tokens
+keyed by index, `t1rev12-t2bal90`, no API call), `sgpt` asks the `sgpt` CLI for a name (silently
+falls back to `config` if `sgpt`/network is unavailable), `none` drops the suffix. A run with
+all-default knobs gets no suffix either way. Regardless of `--suffix`, `unique_path()` appends `-2`,
+`-3`, … if the target already exists — **auto-named output is never overwritten**, only `-o` can clobber.
 
 ## EQ presets
 
@@ -107,26 +125,31 @@ resolves a bare name (`track1` → `eq-presets/track1.eq.json`) or a file path, 
 `gain_db`/`q` to them throws); `low_shelf`/`high_shelf`/`peak` take the full trio. Shelf/peak bands at
 `gain_db == 0` are skipped, so a flat template is inert.
 
-Selected per track via a config's `track1`/`track2` `eq` key (config-only, no CLI flag);
-`--no-eq` bypasses both. EQ is **tonal, not creative** —
+Selected per track via a config `tracks[]` entry's `eq` key (config-only, no CLI flag);
+`--no-eq` bypasses every track. EQ is **tonal, not creative** —
 `--dry` (which zeroes reverb/delay/chorus/compress) leaves EQ **on**.
 
 ## Config files (`--config`)
 
-`configs/*.cfg.json` — JSON that sets **argparse defaults** for any processing knob, the CLI-flag
-alternative modeled on EQ presets. `resolve_config_path()` resolves a bare name (`warm` →
-`configs/warm.cfg.json`) or a path; `load_config()` validates and returns a `{dest: value}` dict.
-`load_config` **ignores any `_`-prefixed key** (top level and inside track sections). A **top-level
-`name`** maps to the `--name` dest (output basename, `<base>_master…`, overriding the folder/track
-default; `-o` still wins); a `name` **inside a track section** is ignored annotation.
+`configs/*.cfg.json` — JSON that sets **argparse defaults** for global knobs **and** carries the
+`tracks[]` array. `resolve_config_path()` resolves a bare name (`warm` → `configs/warm.cfg.json`) or
+a path; `load_config()` validates and returns a **tuple `(defaults {dest: value}, tracks [spec])`** —
+the global knobs go to `ap.set_defaults()`, the tracks list flows straight to `bind_tracks` (it never
+enters argparse). `load_config` **ignores any `_`-prefixed key**. A **top-level `name`** maps to the
+`--name` dest (output basename, `<base>_master…`, overriding the folder/track default; `-o` still wins).
+Per-track validation is `_cfg_track()`: keys `name`/`primary`/`balance`/`reverb`/`delay`/`chorus`/
+`compress`/`eq`, only those present are kept in the spec.
 
-- **Precedence = explicit CLI flag > config > built-in default**, done by a **double parse**:
-  `main()` parses once (pass 1) only to learn `--config`/`song_dir`, resolves the config, calls
-  `ap.set_defaults(**load_config(...))`, then **parses a second time** (pass 2) so config values
-  are the new defaults and any flag actually passed on the CLI overrides them. Don't collapse this
-  into a `parse_known_args()` pre-parser — `song_dir` is **positional**, so a partial pre-parser
-  mis-binds it (e.g. `--track1 a.wav` gets `a.wav` swallowed as `song_dir`). The full grammar,
-  parsed twice, binds correctly; all `type=` callables are pure so re-parsing is safe.
+- **Old-schema migration errors**: a top-level `balance` or a `track1`/`track2` section is a hard
+  `sys.exit` pointing at the new `tracks[]` schema (they were the pre-multitrack shape).
+- **Precedence = explicit CLI flag > config > built-in default** (for globals), done by a **double
+  parse**: `main()` parses once (pass 1) only to learn `--config`/`song_dir`, resolves the config,
+  calls `ap.set_defaults(**defaults)`, then **parses a second time** (pass 2) so config values are
+  the new defaults and any flag actually passed on the CLI overrides them. Don't collapse this into a
+  `parse_known_args()` pre-parser — `song_dir` is **positional**, so a partial pre-parser mis-binds it.
+  The full grammar, parsed twice, binds correctly; all `type=` callables are pure so re-parsing is safe.
+  Per-track knobs have **no CLI flag** — a config `tracks[]` entry always overrides the global for
+  that track (via `knob(spec, name, glob)`), so a per-track value beats even a CLI global flag.
 - **Auto-discovery**: in folder mode, `<song_dir>/autoproc.json` is loaded automatically (the
   `CONFIG_AUTONAME` constant). Explicit `--config` wins over it. `discover()` never sees this file
   (it only globs `.wav`/video extensions).
@@ -136,11 +159,12 @@ default; `-o` still wins); a `name` **inside a track section** is ignored annota
   default and blame `--cut-start` in the error, not the config file.
 - **One-way booleans**: config `no_eq/dry/no_loudnorm/no_track_align/no_sync: true` become the flag
   default `True`; the CLI can't turn them back off (accepted — matches how the flags behave).
-- **Excluded keys** (rejected, protects against typos): input/output paths (`song_dir`,
-  `track1/track2/video` file paths, `out`, `no_video`), `keep_temp`, `config`. Config's `track1`/
-  `track2` are **effect sections** (`reverb/delay/chorus/compress/eq`), NOT the track *file paths*.
-- `config_slug` needs no change: config-set values differ from built-in defaults, so the output
-  suffix reflects them automatically. `--config` (which JSON file) is orthogonal to `--suffix
+- **Excluded keys** (rejected, protects against typos): output/video paths (`song_dir`, `video`,
+  `out`, `no_video`), `keep_temp`, `config`. Track **file paths** live inside `tracks[].name`, not
+  as top-level keys.
+- `config_slug(args, tracks)` takes the bound track list: per-track tokens are keyed by 1-based
+  index (`t2bal90`, `t1eq-guitar-lead`) from each spec. Config-set globals differ from built-in
+  defaults so they show up automatically. `--config` (which JSON file) is orthogonal to `--suffix
   config` (output-naming mode).
 
 ## Conventions

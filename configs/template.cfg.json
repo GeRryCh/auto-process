@@ -1,11 +1,10 @@
 {
-  "_comment": "Neutral processing config: every knob at its built-in default, so this file is inert (empty output slug, output identical to a plain run). Copy it, change what you need. Use via `--config <name>` (resolved against configs/, .cfg.json optional) or `--config <path>`; or drop a copy named `autoproc.json` into a song folder to have it auto-loaded. Explicit CLI flags always win over the config. The top-level `name` sets the output BASENAME (<name>_master...), overriding the folder/track-derived name (leave it out to keep the derived name; --name / -o still override). Booleans (no_eq/dry/no_loudnorm/no_track_align/no_sync) are one-way: setting true here cannot be undone from the CLI. cut_start/cut_end take seconds (10) or a clock string ([hh:]mm:ss like \"0:05\" or \"1:02:03\"). Track `eq` references an eq-presets/ file by name (\"guitar-lead\") or path, same as --t1-eq. This config sets NO input/output paths and no --keep-temp; give those on the CLI.",
+  "_comment": "Neutral processing config: every global knob at its built-in default, so this file is inert (empty output slug, output identical to a plain run). Copy it, change what you need. Use via `--config <name>` (resolved against configs/, .cfg.json optional) or `--config <path>`; or drop a copy named `autoproc.json` into a song folder to have it auto-loaded. Explicit CLI flags always win over the config. The top-level `name` sets the output BASENAME (<name>_master...), overriding the folder/track-derived name (leave it out to keep the derived name; --name / -o still override). Booleans (no_eq/dry/no_loudnorm/no_track_align/no_sync) are one-way: setting true here cannot be undone from the CLI. cut_start/cut_end take seconds (10) or a clock string ([hh:]mm:ss like \"0:05\" or \"1:02:03\"). This config sets NO input/output paths and no --keep-temp; give the song_dir on the CLI.",
   "reverb": 25,
   "delay": 0,
   "chorus": 0,
   "compress": 30,
   "no_eq": false,
-  "balance": 100,
   "dry": false,
   "no_loudnorm": false,
   "lufs": -14,
@@ -17,13 +16,17 @@
   "min_score": 8,
   "fade": 0,
   "suffix": "config",
-  "_track_note": "Per-track sections override the globals above for one track. Omit keys you don't want to override; omit the whole section to leave a track on the globals.",
-  "track1": {
-    "_comment": "primary/reference track",
-    "eq": ""
-  },
-  "track2": {
-    "_comment": "secondary track (scaled by balance)",
-    "eq": ""
-  }
+  "_tracks_note": "Optional array of per-track overrides. Each entry may set `name` (a .wav path, or a basename to match against the song folder's files), `primary` (bool: the alignment + loudness reference; exactly one, defaults to the first track), `balance` (percent of the PRIMARY track's loudness — not allowed on the primary itself), and per-track effect knobs `reverb|delay|chorus|compress` + `eq` (an eq-presets/ name or path). Omit a key to leave it on the global default; omit `tracks` entirely to process every discovered .wav with the globals. Files not named by any entry are appended in sorted order and processed with the globals.",
+  "tracks": [
+    {
+      "_comment": "primary/reference track — alignment + loudness anchor",
+      "primary": true,
+      "eq": ""
+    },
+    {
+      "_comment": "secondary track — balance is percent of the primary's loudness",
+      "balance": 100,
+      "eq": ""
+    }
+  ]
 }
