@@ -1,0 +1,2 @@
+- [ ] Video cut times + transitions
+- [ ] JSON configuration
