@@ -242,6 +242,37 @@ it detected `+0.083s` and trimmed the late track; residual after alignment was ~
 Manual `--track-offset` is only needed if the mics were fully isolated (no shared bleed, so
 the correlation peak is weak) or the true offset is larger than `--max-track-offset`.
 
+## Cutting & fades
+
+Trim the output to a range and add a fade in/out at each end. Cut times are read on the
+**raw camera-video timeline** — the timestamps a player shows while you scrub the original
+`.MOV`. Note the good take's start/end there and pass them straight in; the tool keeps the
+synced master audio aligned automatically (you never adjust for the sync offset yourself).
+
+Cut times take **either plain seconds or a `mm:ss` clock** (also `hh:mm:ss`), so you can type
+what the player shows:
+
+```bash
+# keep 1:15 – 1:45 of the camera clip (== --cut-start 75 --cut-end 105), default 0.75 s fades
+./.venv/bin/python auto_process.py songs/wild-horses \
+    --t1-eq guitar-lead --t2-eq flute-backing --cut-start 1:15 --cut-end 1:45
+```
+
+| flag | meaning |
+|------|---------|
+| `--cut-start TIME` | trim the output start, as seconds or `[hh:]mm:ss` (camera-video timeline; audio-only: master-audio timeline) |
+| `--cut-end TIME`   | trim the output end, same units/timeline |
+| `--fade SEC`       | fade in/out duration at head/tail (video to/from black + audio). Default **0.75 s when cutting**, otherwise off; `0` = off |
+
+- Either cut bound may be given alone (`--cut-start` trims only the head, `--cut-end` only the tail).
+- **A cut or a fade re-encodes the video** (a video fade can't stream-copy). The encode preserves
+  the source look — a 10-bit HLG/HDR iPhone clip stays HEVC/HDR; other sources → 8-bit H.264.
+  With **no cut and no `--fade`** the picture is stream-copied exactly as before (fast, lossless).
+- **Audio-only mode** (`--no-video`) honors the same flags: the mastered `.wav` is trimmed and
+  faded, with times on the master-audio timeline.
+- `loudnorm` still measures the **whole** master, so a cut region's integrated loudness can
+  drift slightly from the `--lufs` target — usually inaudible.
+
 ## Other flags
 
 | flag | meaning |
@@ -262,6 +293,9 @@ the correlation peak is weak) or the true offset is larger than `--max-track-off
 | `--offset SEC`      | manual video-sync offset (+ delays audio); skips auto-detect |
 | `--no-sync`         | mux at zero offset |
 | `--min-score N`     | warn if auto-sync confidence below this (default 8) |
+| `--cut-start TIME`  | trim output start, as seconds or `[hh:]mm:ss` (camera-video timeline; audio-only: master-audio timeline) |
+| `--cut-end TIME`    | trim output end, same units/timeline |
+| `--fade SEC`        | fade in/out at head/tail (video black + audio); default `0.75` when cutting, else off; `0` = off. A cut/fade re-encodes the video |
 | `--keep-temp`       | keep intermediate wavs |
 
 > `--offset` / `--no-sync` are the **video** sync (mix vs camera). `--track-offset` /

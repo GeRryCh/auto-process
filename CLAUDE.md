@@ -45,18 +45,32 @@ comments) run in this fixed order, and several correctness properties depend on 
 5. **mix** (sum, prevent clip).
 6. **loudnorm** to `--lufs` (default −12), then `--gain` dB rides the **final encode** (post-loudnorm).
 7. **video sync + mux** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists.
+8. **cut + fade** (`cut_fade_filters`): `--cut-start`/`--cut-end` trim the output, `--fade` adds a
+   fade in/out at head/tail (video to/from black + audio afade). Folded into the same final ffmpeg
+   command as stages 6/7 (video) or the WAV encode (audio-only).
 
 **Key ordering invariants — preserve these when editing:**
 - EQ runs **before** the LUFS-match (stage 3 < stage 4), so per-track EQ boosts/cuts are
   auto-level-compensated — EQ never disturbs `--balance`. Don't move EQ after stage 4.
 - `--gain` is applied at the final encode (stage 6), after loudnorm — it deliberately can push past
-  the −1 dBTP ceiling and clip; that's the "make it louder than the target" escape hatch.
+  the −1 dBTP ceiling and clip; that's the "make it louder than the target" escape hatch. It is now
+  appended to the **same** `-af` chain as the fade filters (`cut_fade_filters`) — never emit a second
+  `-af` (ffmpeg keeps only the last one, silently dropping the fades).
+- **Cut times are on the raw-camera timeline, which equals the output clock.** The mux's
+  `-itsoffset`/input-`-ss` has already shifted the master audio onto the camera clock, so a cut at
+  time `t` is a plain output-level `-ss t` — **never subtract the sync offset** (`t - offset` is a
+  double-compensation bug). Fade filter `st` values are on that same clock.
+- A cut or `--fade > 0` forces a **video re-encode** (`video_encode_args` — HDR-preserving libx265
+  for 10-bit sources, else libx264); with neither, the mux stays `-c:v copy` exactly as before.
 
 ## Two independent sync stages (don't conflate)
 
 - **Inter-track** (the two mics vs each other): `--track-offset` / `--no-track-align` /
   `--max-track-offset`. Stage 2.
 - **Video** (the mix vs the camera audio): `--offset` / `--no-sync` / `--min-score`. Stage 7.
+
+Cut times (`--cut-start`/`--cut-end`, stage 8) are a **third**, separate thing — they crop the
+finished output on the camera timeline; they don't align anything.
 
 ## Input resolution
 
