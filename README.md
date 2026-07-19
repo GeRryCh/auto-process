@@ -63,8 +63,12 @@ ffmpeg -version
 cd <this-project>
 python3 -m venv .venv
 ./.venv/bin/pip install --upgrade pip
-./.venv/bin/pip install pedalboard soundfile audio-offset-finder numpy pyloudnorm
+./.venv/bin/pip install -e .     # installs deps + the `auto-process` command from pyproject.toml
 ```
+
+The code lives in the `autoproc` package under `src/`; `auto_process.py` at the root is a thin shim
+so the `./.venv/bin/python auto_process.py …` commands below keep working. After the editable install
+you can also invoke the packaged console script directly: `./.venv/bin/auto-process songs/wild-horses`.
 
 Verify:
 

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auto-process"
+version = "0.1.0"
+description = "Sync + master N audio tracks (+ optional video) into one mastered Instagram clip."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "pedalboard",
+    "soundfile",
+    "audio-offset-finder",
+    "numpy",
+    "pyloudnorm",
+]
+
+[project.scripts]
+auto-process = "autoproc.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

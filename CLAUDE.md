@@ -4,12 +4,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`auto_process.py` — a single-file CLI that turns **N audio tracks (≥2) + (optionally) a video** into
+A CLI that turns **N audio tracks (≥2) + (optionally) a video** into
 one synced, mastered clip for Instagram. Multiple mics of the same live performance are aligned to a
 designated **primary** track, effected, LUFS-matched, mixed, loudness-normalized, then (if a video is
 given) waveform-synced to the camera and muxed. No video → the mastered `.wav` is the output. Track
 files and per-track knobs come **only** from a JSON config's `tracks[]` array + folder discovery —
 there are no per-track CLI flags.
+
+The code is a package under `src/autoproc/`; `auto_process.py` at the repo root is a **thin shim**
+that puts `src/` on the path and calls `autoproc.cli:main`, so the documented invocation below still
+works verbatim. `pip install -e .` (see `pyproject.toml`) also exposes an `auto-process` console script.
+
+### Module layout — split by cohesion, not a strict audio/video line
+
+| file | holds |
+|------|-------|
+| `src/autoproc/paths.py`   | repo-root-anchored `EQ_PRESET_DIR` / `CONFIG_DIR` / `CONFIG_AUTONAME` (presets + configs live at the **repo root**, not beside the package — the anchor walks 3 dirs up from `paths.py`). |
+| `src/autoproc/dsp.py`     | pure-numpy/pedalboard DSP: `peak_normalize`, `lufs`, `find_track_offset`, `align_tracks`, `load_eq_preset`, `build_chain`, `to_stereo`, `slice_pad`. Nothing shells out. |
+| `src/autoproc/media.py`   | ffmpeg/ffprobe glue + waveform sync: `run`, `make_proxy`, `media_duration`, `video_encode_args`, `loudnorm_wav`, `fade_af_vf`, `find_sync_offset`. |
+| `src/autoproc/config.py`  | JSON processing-config parsing + `parse_timecode` (the `CONFIG_*` key sets, `load_config`, `_cfg_*`). |
+| `src/autoproc/tracks.py`  | folder discovery + track binding: `discover`, `is_own_output`, `bind_tracks`, the `VIDEO_EXTS`/`OUTPUT_*` consts. |
+| `src/autoproc/naming.py`  | output-name slugs + never-overwrite path: `config_slug`, `sgpt_slug`, `unique_path`. |
+| `src/autoproc/cli.py`     | argparse + `main()` — the ordered pipeline orchestrator, plus the big pipeline docstring. **The "order matters" invariants all live here**; keep them together. |
 
 ## Running it — venv invocation is the sharp edge
 
@@ -21,10 +37,12 @@ an "activated" env silently runs the wrong interpreter → `ModuleNotFoundError:
 path is immune to both the alias and the shims. Never run `auto_process.py` as a bare command (no
 shebang interpreter selection) — the shell executes it as a script and errors on `import`.
 
-Deps live only in `auto-process/.venv` (already has everything). Setup, if ever needed:
+The shim keeps `auto_process.py` runnable without any install (it injects `src/` onto the path). It's
+still **not** a bare command — the shell would run it without selecting the venv interpreter and error
+on `import`. Deps live only in `auto-process/.venv` (already has everything). Setup, if ever needed:
 ```bash
 python3 -m venv .venv
-./.venv/bin/pip install pedalboard soundfile audio-offset-finder numpy pyloudnorm
+./.venv/bin/pip install -e .     # reads pyproject.toml (deps + the `auto-process` entry point)
 ```
 
 Requires `ffmpeg` + `ffprobe` on PATH (checked at startup). There is no test suite — verify changes
@@ -33,8 +51,9 @@ with `ffmpeg -af loudnorm=print_format=summary` / `volumedetect`.
 
 ## Pipeline architecture (order matters)
 
-Everything happens in `main()`; the numbered stages (see the module docstring + inline `# ---- N:`
-comments) run in this fixed order, and several correctness properties depend on the ordering:
+Everything happens in `main()` (in `src/autoproc/cli.py`); the numbered stages (see that module's
+docstring + inline `# ---- N:` comments) run in this fixed order, and several correctness properties
+depend on the ordering:
 
 1. **peak-normalize** each track to `--headroom-db` (rescues 32-bit-float clipping).
 2. **inter-track align** (`align_tracks`: per non-primary track `find_track_offset` FFT
