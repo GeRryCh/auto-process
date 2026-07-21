@@ -19,11 +19,13 @@ params; `build_chain` maps percent → plugin values (last column below).
 | `--delay N`    | `delay`    | float % | 0–100 | `0` | `Delay` mix = N/100 (delay 0.28 s, feedback 0.35 fixed) |
 | `--chorus N`   | `chorus`   | float % | 0–100 | `0` | `Chorus` mix = N/100 (rate 1 Hz, depth 0.4, centre 7 ms) |
 | `--compress N` | `compress` | float % | 0–100 | `0` | `Compressor` ratio = 1 + 3·(N/100) → 1:1…4:1, makeup `Gain` = 2·(N/100) dB, threshold −18 dB fixed |
+| `--exciter N`  | `exciter`  | float % | 0–100 | `0` | **parallel** harmonic exciter (not in `build_chain`): highpass @3 kHz, tanh drive = 3 + 9·(N/100), re-highpass, blend `0.6·(N/100)` wet. GENERATES top-end air from midrange on a dark source — a shelf EQ can't. Runs **after** the creative chain on the bus |
 
-`0` omits the plugin entirely. Applied **once** to the mixed sum (the master bus), after
-per-track effects + the cut and after video sync, before loudnorm. `--dry` forces all four
-to 0 (EQ stays on). For an effect on a single track's channel, set the same key in that
-track's `tracks[]` entry instead (independent — see below).
+`0` omits the effect entirely. Applied **once** to the mixed sum (the master bus), after
+per-track effects + the cut and after video sync, before loudnorm; the exciter runs last of
+the five (after reverb/delay/chorus/compress). `--dry` forces all five to 0 (EQ stays on).
+For an effect on a single track's channel, set the same key in that track's `tracks[]` entry
+instead (independent — see below); a global knob and a per-track knob **stack** (bus + channel).
 
 ## Global level / loudness knobs
 
@@ -105,6 +107,7 @@ Unknown keys → error.
 | `delay`     | float % | 0–100 | `0` | this track's channel delay (independent of the global bus `--delay`) |
 | `chorus`    | float % | 0–100 | `0` | this track's channel chorus (independent of the global bus `--chorus`) |
 | `compress`  | float % | 0–100 | `0` | this track's channel compression (independent of the global bus `--compress`) |
+| `exciter`   | float % | 0–100 | `0` | this track's channel harmonic exciter (parallel HF saturation; independent of the global bus `--exciter`, absent → 0). `--dry` disables it |
 | `eq`        | str  | — | none | an `eq-presets/` name (`guitar-lead` → `eq-presets/guitar-lead.eq.json`) or a path; bypassed by `--no-eq` |
 
 `balance = 100` → same loudness as primary; `50` → −10 dB; `200` → +10 dB. A track's `eq`
