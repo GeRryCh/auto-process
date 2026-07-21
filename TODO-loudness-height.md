@@ -152,7 +152,21 @@ under −1). +1 dB louder, no clipping. (4b still open — build with #3.)
 
 ---
 
-## 5. Config drift — hands-up/autoproc.json vs its own `_comment`  [LOW]
+## 5. Config drift — hands-up/autoproc.json vs its own `_comment`  [DONE 2026-07-21]
+
+**Resolved.** Audition verdict: **variant C won** (clip50 + limit50 + exciter50, bus-air,
+lufs -14). This confirms the clip/limit fix killed the "clips" artifact (C is built on the
+new chain, not old limit90) AND the user wants the exciter's height. Config updated to
+match C (`exciter: 50` added back — now ear-confirmed, not a blind change) and the stale
+`_comment` rewritten to describe the actual chain + the audition decision. Reproduced:
+render measures −14.0 LUFS / −6.8 dBTP / 3.1 LU, matching C exactly.
+
+De-esser gate (#9): C won — watch for sibilance harshness on the exciter'd vocal. Not
+reported spitty yet, so #9 stays unbuilt unless the user flags it.
+
+---
+
+### (original) Config drift — hands-up/autoproc.json vs its own `_comment`  [LOW]
 
 **Problem:** `songs/hands-up/autoproc.json` `_comment` claims the base is
 "sex-on-fire monitoring setup (bus compress50/reverb12/exciter40/gain1.5)" but the
@@ -172,13 +186,103 @@ exciter, no gain**. The **global exciter (a height lever) is currently unused.**
 
 ---
 
+## 6. Full-band bus saturation — density/glue, not just HF  [NEW, not started]
+
+**Problem:** the only harmonic generator in the chain is the exciter, and it only
+saturates **above** its crossover (himid up). The lows/mids get no harmonic
+enrichment — no tape/console-style "thickness" or "glue" across the whole mix. The
+`clip` soft-clipper is a hard-knee peak shaver, not a full-range warmth tool.
+
+**Fix:** add a `--saturate N` bus knob — gentle tanh (or arctangent) saturation at
+**low drive**, run on the **whole** bus **before** the compressor (stage 6b, ahead of
+`build_chain`). Percent → drive. Distinct from `clip` (which sits after the creative
+chain, right before the limiter, as a peak-shaver): saturation is a tone/density
+generator, clip is a peak tool. **Biggest untapped density lever.**
+
+**Touches:** `dsp.py` (new `apply_saturate`, or generalize `apply_softclip` with a
+lower default ceiling + no-ceiling mode), `cli.py` (stage 6b, before creative chain),
+`config.py` (`saturate` num key), `naming.py` (slug token), `PARAMETERS.md`.
+
+**Decision:** keep separate from `clip`, or one knob with two placements? Recommend
+**separate** — they do different jobs at different points in the chain.
+
+---
+
+## 7. Parallel (New York) bus compression — dense but punchy  [NEW, not started]
+
+**Problem:** bus `compress` is **serial** — it squashes transients to build density,
+which costs punch (that's the LRA-3.3 flatness in the baseline). No way to get
+density **and** keep transient life.
+
+**Fix:** add a `--pcompress N` bus knob — crush a **copy** of the mix hard (high ratio,
+low threshold), blend it **under** the dry mix at a mix percentage (~20–40%). Density
+rises, dry transients survive on top. Runs in stage 6b. Percent → blend amount (fixed
+aggressive ratio internally, or expose separately later).
+
+**Touches:** `dsp.py` (new `apply_parallel_compress` — pedalboard Compressor on a copy,
+weighted sum with dry), `cli.py` (stage 6b), `config.py` (`pcompress` num key),
+`naming.py`, `PARAMETERS.md`.
+
+**Note:** overlaps conceptually with serial `compress`; document that they stack
+(serial glue + parallel density) and are independent knobs.
+
+---
+
+## 8. Stereo width — perceived size, mono-safe  [NEW, not started]
+
+**Problem:** both lavs are mono → the mix is effectively **dual-mono**, zero stereo
+width. Nothing feels "big"/wide. But the target is Instagram, often played on a
+**mono** phone speaker — any width trick MUST mono-sum cleanly (no hollowing/phase
+cancellation).
+
+**Fix (mono-safe only):** a Mid/Side widener — boost the Side signal's level (and/or a
+high-shelf on Side only) so width lives in the highs where it's safe, leaving Mid
+(the mono sum) untouched. `--width N` bus knob, stage 6b. **Avoid** Haas/delay-based
+widening (cancels in mono). Cheapest zero-code stand-in: a touch more per-track/bus
+stereo **reverb** (the tail is the width) — try that first before building the M/S tool.
+
+**Touches:** `dsp.py` (new `apply_width` — L/R → M/S, scale S, back to L/R; verify the
+mono sum M is bit-unchanged), `cli.py` (stage 6b), `config.py` (`width` num key),
+`naming.py`, `PARAMETERS.md`.
+
+**Test:** always check the **mono fold-down** (sum L+R) after — that's what IG plays.
+
+---
+
+## 9. De-esser — only if the exciter makes sibilance harsh  [NEW, conditional]
+
+**Problem:** the exciter saturates everything above its crossover, **including
+sibilance** ("s"/"t"/"sh"). On a vocal that can turn into harsh, spitty highs. There
+is **no de-esser** anywhere in the chain to tame it.
+
+**Fix:** a narrow-band dynamic cut in the ~5–8 kHz sibilance region — either a
+per-track `deess` knob (vocals only, in stage 3) or a bus `--deess`. Detect energy in
+band, duck it when it spikes.
+
+**Gate:** only build this **if** audition variant **C (exciter on)** wins the listen
+AND sounds spitty. If C loses, or C is clean, skip — don't add a tool for a problem
+that isn't there.
+
+**Touches:** `dsp.py` (new `apply_deess`), `cli.py` (per-track stage 3 or bus 6b),
+`config.py`, `naming.py`, `PARAMETERS.md`.
+
+---
+
 ## Suggested order
 
-1. **4a** — bump `lufs -9`, remeasure TP (free, config-only, do now).
-2. **1** — master-bus EQ (biggest height lever).
-3. **3 + 4b** — soft-clipper + true-peak-aware limiter together (density, clean loudness).
-4. **2** — exciter crossover knob (true air on the dark lav).
-5. **5** — retune hands-up config + fix its `_comment` on top of all of the above.
+**Done (code):** items 1, 2, 3 shipped; 4a shipped-then-reverted by ear.
+
+**Blocking gate:** user auditions `songs/hands-up-audition/` A/B/C/D and picks a
+direction. Everything below keys off that verdict (esp. #5 retune and #9 de-esser gate).
+
+Order once the audition verdict is in:
+1. **low-end high-pass** in `bus-air` (item under #4b discussion; free, config-only, do first).
+2. **6** — full-band bus saturation (biggest untapped density lever).
+3. **7** — parallel bus compression (density + punch).
+4. **8** — stereo width, M/S mono-safe (start with the reverb stand-in).
+5. **5** — retune hands-up config + fix its stale `_comment` on top of the new levers.
+6. **4b** — true-peak-aware limiter oversampling (smallest audible payoff, do last).
+7. **9** — de-esser **only if** audition C wins and sounds spitty.
 
 ## Constraints (from CLAUDE.md — don't violate)
 

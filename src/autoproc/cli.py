@@ -23,8 +23,9 @@ Pipeline:
     1b. inter-track align                     (cross-correlation; the mics are armed at
                                                slightly different times -> trim so all start
                                                together, every track referenced to the primary)
-    2. per-track effect chain                (optional EQ preset at the head, then
-                                               compress / chorus / delay / reverb, each a percent knob)
+    2. per-track effect chain                (optional slight vocal autotune at the head, then an
+                                               optional EQ preset, then compress / chorus / delay /
+                                               reverb, each a percent knob)
     3. LUFS-match + balance, then mix        (per-track `balance` sets a track's loudness as %% of
                                                the primary, psychoacoustic dB; all then LUFS-matched
                                                to a common working level before mixing. Because this
@@ -69,8 +70,8 @@ import soundfile as sf
 
 from .paths import CONFIG_AUTONAME
 from .dsp import (peak_normalize, align_tracks, load_eq_preset, build_chain,
-                  apply_exciter, apply_softclip, apply_limiter, lufs, to_stereo,
-                  slice_pad)
+                  apply_exciter, apply_softclip, apply_limiter, apply_autotune,
+                  lufs, to_stereo, slice_pad)
 from .media import (run, media_duration, video_encode_args, loudnorm_wav,
                     fade_af_vf, find_sync_offset)
 from .config import resolve_config_path, load_config, parse_timecode
@@ -150,6 +151,9 @@ def main():
                          "Bypassed by --no-eq.")
     ap.add_argument("--no-eq", action="store_true",
                     help="bypass EQ everywhere — every track's per-track preset AND the master-bus --eq")
+    ap.add_argument("--no-autotune", action="store_true",
+                    help="bypass vocal auto-pitch-correction on every track (the per-track "
+                         "\"autotune\" knob); corrective like EQ, so NOT disabled by --dry")
 
     ap.add_argument("--dry", action="store_true",
                     help="disable ALL creative effects on every track (reverb/delay/chorus/compress); "
@@ -314,9 +318,20 @@ def main():
         else:
             align_tracks(tracks, primary, sr_out, args)
 
-        # ---- 2: per-track effect chain (EQ presets at the head, then creative effects) ----
+        # ---- 2: per-track effect chain (autotune first, then EQ presets, then creative FX) ----
         for tr in tracks:
             spec = tr["spec"]
+            # vocal auto-pitch-correction FIRST — corrects pitch on the raw aligned track
+            # before EQ/dynamics shape it. Gate on the knob's PRESENCE (identity
+            # resynthesis is not transparent), not an amount; corrective => not --dry.
+            at = spec.get("autotune")
+            if at and not args.no_autotune:
+                tr["audio"] = apply_autotune(tr["audio"], sr_out, at["key"], at["scale"],
+                                             strength=at["strength"], speed=at["speed"])
+                at_note = (f"{at['key']} {at['scale']} "
+                           f"strength={at['strength']:g} speed={at['speed']:g}")
+            else:
+                at_note = "none (--no-autotune)" if (at and args.no_autotune) else "none"
             preset = spec.get("eq")
             if preset and not args.no_eq:
                 eq_filters = load_eq_preset(preset)
@@ -335,7 +350,7 @@ def main():
             exc_hz = spec.get("exciter_hz", args.exciter_hz)
             if exc > 0:                        # parallel HF-saturation, per channel
                 tr["wet"] = apply_exciter(tr["wet"], sr_out, exc, hp_hz=exc_hz)
-            print(f"  track{tr['idx']}: eq={eq_note} "
+            print(f"  track{tr['idx']}: autotune={at_note} eq={eq_note} "
                   f"reverb={knob(spec,'reverb'):g} "
                   f"delay={knob(spec,'delay'):g} "
                   f"chorus={knob(spec,'chorus'):g} "

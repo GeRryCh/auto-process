@@ -14,6 +14,8 @@ dependencies = [
     "audio-offset-finder",
     "numpy",
     "pyloudnorm",
+    "librosa",
+    "psola",
 ]
 
 [project.scripts]

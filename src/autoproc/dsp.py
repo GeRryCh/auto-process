@@ -8,7 +8,9 @@ import json
 import os
 import sys
 
+import librosa
 import numpy as np
+import psola
 import pyloudnorm as pyln
 from pedalboard import (Pedalboard, Compressor, Chorus, Delay, Reverb, Gain,
                         Limiter, PeakFilter, HighShelfFilter, LowShelfFilter,
@@ -236,6 +238,93 @@ def apply_limiter(audio, sr, amount, ceiling_db=-1.0, release_ms=100.0):
     board = Pedalboard([Gain(gain_db=drive),
                         Limiter(threshold_db=ceiling_db, release_ms=release_ms)])
     return board(audio.astype(np.float32), sr)
+
+
+# --- vocal auto-pitch-correction (stage 2 head, per-track; corrective, not creative) ---
+# librosa.pyin tracks F0 -> snap each voiced frame to the nearest in-scale note ->
+# blend toward it by `strength` (partial => SLIGHT correction) -> psola (Praat PSOLA
+# via praat-parselmouth) resynthesizes the shifted pitch. No added latency, so a
+# head-aligned track (stage 1b) stays aligned. Runs BEFORE the LUFS-match, so any
+# level change from resynthesis is auto-absorbed and can't disturb `balance`.
+_NOTE_PC = {"C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4, "F": 5,
+            "F#": 6, "GB": 6, "G": 7, "G#": 8, "AB": 8, "A": 9, "A#": 10, "BB": 10,
+            "B": 11}
+_SCALES = {
+    "major":            (0, 2, 4, 5, 7, 9, 11),
+    "minor":            (0, 2, 3, 5, 7, 8, 10),     # natural minor
+    "harmonic_minor":   (0, 2, 3, 5, 7, 8, 11),
+    "major_pentatonic": (0, 2, 4, 7, 9),
+    "minor_pentatonic": (0, 3, 5, 7, 10),
+    "chromatic":        tuple(range(12)),
+}
+_AT_FMIN, _AT_FMAX = 65.406, 1046.502            # C2..C6 vocal range
+
+
+def note_to_pc(name):
+    """Note name ('A', 'C#', 'Db', 'f#') -> pitch class 0..11, or None if unknown."""
+    return _NOTE_PC.get(str(name).strip().upper())
+
+
+def scale_pcs(key, scale):
+    """(key note, scale name) -> the set of allowed pitch classes (0..11). Both must
+    be valid (validated at config parse); raises KeyError/TypeError otherwise."""
+    root = _NOTE_PC[str(key).strip().upper()]
+    return frozenset((root + i) % 12 for i in _SCALES[scale])
+
+
+def _autotune_mono(x, sr, allowed, strength, speed):
+    """Correct one mono channel toward `allowed` pitch classes. Returns len(x) samples."""
+    f0, _voiced, _prob = librosa.pyin(x.astype(np.float64), sr=sr,
+                                      fmin=_AT_FMIN, fmax=_AT_FMAX)
+    midi = 69.0 + 12.0 * np.log2(np.where(f0 > 0, f0, np.nan) / 440.0)
+
+    lo, hi = int(np.floor(69 + 12 * np.log2(_AT_FMIN / 440.0))), \
+             int(np.ceil(69 + 12 * np.log2(_AT_FMAX / 440.0)))
+    grid = np.array([m for m in range(lo, hi + 1) if m % 12 in allowed], dtype=np.float64)
+
+    target = np.full_like(midi, np.nan)
+    voiced = np.isfinite(midi)
+    if voiced.any():
+        idx = np.clip(np.searchsorted(grid, midi[voiced]), 1, len(grid) - 1)
+        left = grid[idx - 1]
+        right = grid[idx]
+        nearest = np.where(midi[voiced] - left <= right - midi[voiced], left, right)
+        target[voiced] = nearest
+
+    # retune glide: one-pole EMA over the note target (speed=1 => instant snap,
+    # lower => the pitch slides into the corrected note). Reset across unvoiced gaps.
+    if speed < 1.0:
+        prev = np.nan
+        for i in range(len(target)):
+            if np.isnan(target[i]):
+                prev = np.nan
+                continue
+            prev = target[i] if np.isnan(prev) else speed * target[i] + (1 - speed) * prev
+            target[i] = prev
+
+    corrected = midi + strength * (target - midi)          # partial => SLIGHT
+    tgt_hz = np.where(np.isfinite(corrected), 440.0 * 2.0 ** ((corrected - 69.0) / 12.0),
+                      np.nan)
+
+    out = psola.vocode(x.astype(np.float64), sample_rate=int(sr), target_pitch=tgt_hz,
+                       fmin=_AT_FMIN, fmax=_AT_FMAX)
+    out = np.asarray(out, dtype=np.float32)
+    if len(out) < len(x):                                  # pin to input length so the
+        out = np.pad(out, (0, len(x) - len(out)))          # stage-1b head-alignment holds
+    return out[:len(x)]
+
+
+def apply_autotune(audio, sr, key, scale, strength=0.5, speed=1.0):
+    """Slight vocal auto-pitch-correction. `strength` (0..1) is the primary lever —
+    the fraction of the way each note is pulled to pitch (0.5 = halfway, subtle);
+    `speed` (0..1) sets the retune glide (1 = instant, lower = slides in). Mono is
+    processed directly; stereo is corrected per channel (preserves the L/R shape)."""
+    allowed = scale_pcs(key, scale)
+    if audio.ndim == 1:
+        return _autotune_mono(audio, sr, allowed, strength, speed)
+    chans = [_autotune_mono(audio[:, c], sr, allowed, strength, speed)
+             for c in range(audio.shape[1])]
+    return np.stack(chans, axis=1)
 
 
 def to_stereo(audio):

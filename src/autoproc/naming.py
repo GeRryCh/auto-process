@@ -40,12 +40,17 @@ def config_slug(args, tracks):
                 parts.append(f"t{i}{name[:3]}{_fmt_num(spec[name])}")
         if spec.get("eq"):
             parts.append(f"t{i}eq-{os.path.splitext(os.path.basename(spec['eq']))[0]}")
+        if spec.get("autotune"):
+            at = spec["autotune"]
+            parts.append(f"t{i}at{at['key']}{at['scale'][:3]}{_fmt_num(at['strength'])}")
         if "balance" in spec and spec["balance"] != 100.0:
             parts.append(f"t{i}bal{_fmt_num(spec['balance'])}")
     if getattr(args, "eq", None):
         parts.append(f"buseq-{os.path.splitext(os.path.basename(args.eq))[0]}")
     if args.no_eq:
         parts.append("noeq")
+    if getattr(args, "no_autotune", False):
+        parts.append("noat")
     if args.dry:
         parts.append("dry")
     if args.no_loudnorm:

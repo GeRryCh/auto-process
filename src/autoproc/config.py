@@ -12,6 +12,7 @@ import os
 import sys
 
 from .paths import CONFIG_DIR
+from .dsp import note_to_pc, _SCALES
 
 # JSON processing-config -> argparse defaults. Mirrors the eq-preset pattern:
 # resolve a bare name against configs/ or take a literal path, load JSON, validate,
@@ -20,7 +21,8 @@ from .paths import CONFIG_DIR
 CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "exciter", "exciter_hz",
                    "clip", "limit", "lufs", "gain", "headroom_db", "track_offset",
                    "max_track_offset", "offset", "min_score", "fade")
-CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync")
+CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync",
+                    "no_autotune")
 CONFIG_TIME_KEYS = ("cut_start", "cut_end")
 CONFIG_TRACK_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "exciter", "exciter_hz")
 
@@ -69,6 +71,46 @@ def _cfg_num(path, key, v):
     return float(v)
 
 
+def _cfg_autotune(path, idx, v):
+    """One tracks[] `autotune` value -> validated dict. Unlike the float knobs this is
+    an object: {key, scale, strength?, speed?}. `key` is a note name, `scale` a known
+    scale, strength/speed floats in [0,1] (defaults 0.5 / 1.0). Presence of the key —
+    not a nonzero amount — is what turns correction on (identity resynthesis is NOT
+    transparent, so an absent knob must skip psola entirely)."""
+    loc = f"tracks[{idx}].autotune"
+    if not isinstance(v, dict):
+        sys.exit(f"error: config {path}: {loc} must be an object "
+                 '{"key","scale","strength"?,"speed"?}')
+    spec = {}
+    for k, val in v.items():
+        if k.startswith("_"):
+            continue
+        if k == "key":
+            if not isinstance(val, str) or note_to_pc(val) is None:
+                sys.exit(f"error: config {path}: {loc}.key must be a note name "
+                         "(C, C#, Db, ... B), got {!r}".format(val))
+            spec["key"] = val
+        elif k == "scale":
+            if val not in _SCALES:
+                sys.exit(f"error: config {path}: {loc}.scale must be one of "
+                         f"{', '.join(sorted(_SCALES))}, got {val!r}")
+            spec["scale"] = val
+        elif k in ("strength", "speed"):
+            f = _cfg_num(path, f"{loc}.{k}", val)
+            if not 0.0 <= f <= 1.0:
+                sys.exit(f"error: config {path}: {loc}.{k} must be in [0,1], got {val!r}")
+            spec[k] = f
+        else:
+            sys.exit(f"error: config {path}: {loc}: unknown key {k!r} "
+                     "(use key|scale|strength|speed)")
+    for req in ("key", "scale"):
+        if req not in spec:
+            sys.exit(f"error: config {path}: {loc} missing required {req!r}")
+    spec.setdefault("strength", 0.5)
+    spec.setdefault("speed", 1.0)
+    return spec
+
+
 def _cfg_track(path, idx, obj):
     """One config tracks[] entry -> validated spec dict (only keys present are kept).
     Effect knobs + balance -> float; eq/name -> str; primary -> bool; '_'-prefixed keys
@@ -92,6 +134,8 @@ def _cfg_track(path, idx, obj):
                 sys.exit(f"error: config {path}: tracks[{idx}].eq must be an eq-preset "
                          f"name or path (string), got {v!r}")
             spec["eq"] = v
+        elif k == "autotune":
+            spec["autotune"] = _cfg_autotune(path, idx, v)
         elif k == "name":
             if not isinstance(v, str):
                 sys.exit(f"error: config {path}: tracks[{idx}].name must be a file "
@@ -108,7 +152,7 @@ def _cfg_track(path, idx, obj):
         else:
             sys.exit(f"error: config {path}: tracks[{idx}]: unknown key {k!r} "
                      "(use name|primary|sync|balance|reverb|delay|chorus|compress|"
-                     "exciter|exciter_hz|eq)")
+                     "exciter|exciter_hz|eq|autotune)")
     return spec
 
 

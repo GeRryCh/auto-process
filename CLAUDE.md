@@ -20,7 +20,7 @@ works verbatim. `pip install -e .` (see `pyproject.toml`) also exposes an `auto-
 | file | holds |
 |------|-------|
 | `src/autoproc/paths.py`   | repo-root-anchored `EQ_PRESET_DIR` / `CONFIG_DIR` / `CONFIG_AUTONAME` (presets + configs live at the **repo root**, not beside the package — the anchor walks 3 dirs up from `paths.py`). |
-| `src/autoproc/dsp.py`     | pure-numpy/pedalboard DSP: `peak_normalize`, `lufs`, `find_track_offset`, `align_tracks`, `load_eq_preset`, `build_chain`, `apply_exciter`, `to_stereo`, `slice_pad`. Nothing shells out. |
+| `src/autoproc/dsp.py`     | pure-numpy/pedalboard DSP: `peak_normalize`, `lufs`, `find_track_offset`, `align_tracks`, `load_eq_preset`, `build_chain`, `apply_exciter`, `apply_autotune` (+ `note_to_pc`/`scale_pcs`/`_SCALES` for vocal pitch-correction, via librosa.pyin + psola), `to_stereo`, `slice_pad`. Nothing shells out. |
 | `src/autoproc/media.py`   | ffmpeg/ffprobe glue + waveform sync: `run`, `make_proxy`, `media_duration`, `video_encode_args`, `loudnorm_wav`, `fade_af_vf`, `find_sync_offset`. |
 | `src/autoproc/config.py`  | JSON processing-config parsing + `parse_timecode` (the `CONFIG_*` key sets, `load_config`, `_cfg_*`). |
 | `src/autoproc/tracks.py`  | folder discovery + track binding: `discover`, `is_own_output`, `bind_tracks`, the `VIDEO_EXTS`/`OUTPUT_*` consts. |
@@ -64,7 +64,10 @@ depend on the ordering:
    cross-correlation vs the **primary**, then a common head-trim so all start together; reduces to
    the old two-track trim for N=2). The mics arm at slightly different times; mixing at sample 0
    causes slapback.
-3. **per-track effect chain** (`build_chain`): **EQ preset filters first**, then compress/chorus/
+3. **per-track effect chain**: **`apply_autotune` first** (if the track has an `autotune` spec:
+   slight vocal pitch-correction, librosa.pyin F0 → snap to the nearest in-scale note → blend by
+   `strength` → psola/Praat PSOLA resynthesis; runs on the raw aligned track, no added latency),
+   then (`build_chain`) **EQ preset filters**, then compress/chorus/
    delay/reverb, then (if the track's `exciter` knob > 0) `apply_exciter` as a **parallel** tail.
    These are the **per-track** knobs only (`knob(spec, name)`, absent → 0). They do
    **not** inherit the global flags — the globals are a separate master-bus stage (6b).
@@ -167,6 +170,34 @@ Selected per track via a config `tracks[]` entry's `eq` key (config-only, no CLI
 `--no-eq` bypasses every track. EQ is **tonal, not creative** —
 `--dry` (which zeroes reverb/delay/chorus/compress) leaves EQ **on**.
 
+## Vocal auto-pitch-correction (`autotune`)
+
+A per-track config knob for **slight** vocal pitch-correction — a config-only object, no CLI knob
+(only the global `--no-autotune` bypass). `apply_autotune(audio, sr, key, scale, strength, speed)`
+in `dsp.py`: `librosa.pyin` tracks F0, each voiced frame snaps to the nearest note of `key`+`scale`
+(pitch classes from `scale_pcs`), the correction is **blended** `corrected = f0 + strength·(target −
+f0)` in semitone/log space, and psola (Praat PSOLA via `praat-parselmouth`) resynthesizes the shifted
+pitch. **`strength` (0..1) is the "slight" lever** — 0.5 pulls each note halfway to pitch (subtle,
+natural); 1.0 is full snap. `speed` (0..1) is the retune glide (1 = instant, lower = the pitch slides
+into the corrected note over an EMA over the note target); it's secondary — leave at 1.0 unless note
+transitions sound choppy. Mono is corrected directly, stereo per channel (preserves L/R).
+
+- Runs at the **head of stage 3** (per-track chain), **before** EQ/creative FX and **before** the
+  LUFS-match (stage 4), so any level change from resynthesis is auto-absorbed and can't disturb
+  `balance` — same property EQ has. Praat PSOLA preserves the time axis (cross-correlating the
+  autotuned vs raw primary confirms **lag ≈ 0**, ≤~9 samples), so a track head-aligned at stage 2
+  stays aligned and the multi-mic mix doesn't comb-filter; output is also **pinned to the input
+  length** (pad/truncate) so the per-track mix-length contract holds.
+- **Corrective, not creative**: **not** gated by `--dry` (like EQ). `--no-autotune` bypasses it on
+  every track. **Presence** of the knob is the on-switch — never run identity resynthesis on a track
+  the user didn't ask to tune (PSOLA overlap-add is not transparent).
+- Scales in `_SCALES` (dsp.py): `major`, `minor` (natural), `harmonic_minor`, `major_pentatonic`,
+  `minor_pentatonic`, `chromatic`. `key` accepts sharps or flats (`C#`/`Db`, case-insensitive).
+- pyin can mis-track on heavy **inter-mic bleed**; if it wobbles, the drop-in replacement for the
+  pyin step is `torchcrepe` (CREPE). Deps `librosa` + `psola` (pulls `praat-parselmouth`, GPLv3) are
+  in `pyproject.toml`. Iterate `strength`/`speed` on a **short sliced WAV** — pyin+psola run on the
+  full pre-cut track and are slow.
+
 ## Config files (`--config`)
 
 `configs/*.cfg.json` — JSON that sets **argparse defaults** for global knobs **and** carries the
@@ -175,8 +206,12 @@ a path; `load_config()` validates and returns a **tuple `(defaults {dest: value}
 the global knobs go to `ap.set_defaults()`, the tracks list flows straight to `bind_tracks` (it never
 enters argparse). `load_config` **ignores any `_`-prefixed key**. A **top-level `name`** maps to the
 `--name` dest (output basename, `<base>_master…`, overriding the folder/track default; `-o` still wins).
-Per-track validation is `_cfg_track()`: keys `name`/`primary`/`balance`/`reverb`/`delay`/`chorus`/
-`compress`/`exciter`/`eq`, only those present are kept in the spec.
+Per-track validation is `_cfg_track()`: keys `name`/`primary`/`sync`/`balance`/`reverb`/`delay`/`chorus`/
+`compress`/`exciter`/`exciter_hz`/`eq`/`autotune`, only those present are kept in the spec. `autotune`
+is the one **object-valued** knob (all others are float/str/bool): `_cfg_autotune()` validates
+`{key, scale, strength?, speed?}` — `key` a note name, `scale` in `_SCALES`, strength/speed floats in
+`[0,1]` (defaults 0.5 / 1.0). Its **presence** (not a nonzero amount) turns correction on, because
+identity PSOLA resynthesis is not transparent — an absent knob must skip psola entirely.
 
 - **Old-schema migration errors**: a top-level `balance` or a `track1`/`track2` section is a hard
   `sys.exit` pointing at the new `tracks[]` schema (they were the pre-multitrack shape).
