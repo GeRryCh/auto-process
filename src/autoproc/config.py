@@ -19,8 +19,9 @@ from .dsp import note_to_pc, _SCALES
 # hand back a {dest: value} dict for ap.set_defaults(). Explicit CLI flags still win
 # (they override the injected defaults); config booleans are one-way, like the flags.
 CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "exciter", "exciter_hz",
-                   "clip", "limit", "lufs", "gain", "headroom_db", "track_offset",
-                   "max_track_offset", "offset", "min_score", "fade")
+                   "saturate", "pcompress", "clip", "limit", "lufs", "gain",
+                   "headroom_db", "track_offset", "max_track_offset", "offset",
+                   "min_score", "fade")
 CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync",
                     "no_autotune")
 CONFIG_TIME_KEYS = ("cut_start", "cut_end")

@@ -203,6 +203,48 @@ def apply_exciter(audio, sr, amount, hp_hz=3000.0):
     return (audio + (0.6 * p) * sat).astype(np.float32)
 
 
+def apply_saturate(audio, sr, amount):
+    """Full-band bus saturation — gentle tanh drive across the WHOLE signal (every
+    level, not just peaks like apply_softclip, not just highs like apply_exciter) to
+    manufacture harmonic density / 'glue' / tape-console warmth. `amount` percent
+    (0 => bypass) sets the drive into the curve (0..6 dB); the tanh is normalized by
+    tanh(drive) so a full-scale sample still exits at unity (peaks can't grow) while
+    low-level body is lifted and enriched with harmonics. Low % => near-linear/subtle.
+
+    Runs at the HEAD of the bus (stage 6b, before the EQ/compress chain) so the whole
+    mix is thickened before dynamics. Gated by --dry (it colours tone by generating
+    harmonics, like the exciter — not a pure level tool like clip/limit)."""
+    if amount <= 0:
+        return audio
+    p = amount / 100.0
+    drive = 10.0 ** (6.0 * p / 20.0)            # 0..6 dB pre-gain into the curve
+    x = audio.astype(np.float32)
+    return (np.tanh(x * drive) / np.tanh(drive)).astype(np.float32)
+
+
+def apply_parallel_compress(audio, sr, amount):
+    """Parallel (New York) compression — crush a COPY of the bus hard and blend it
+    UNDER the dry mix. The crushed copy fills the quiet gaps (density rises) while the
+    dry transients survive on top at full level, so it thickens WITHOUT the pump /
+    transient-flattening of pushing the serial compressor harder. `amount` percent
+    (0 => bypass) is the wet BLEND level (up to 0.5 of the crushed copy under unity
+    dry); the compressor itself is a fixed aggressive setting (low threshold, high
+    ratio, makeup gain so the copy is audible).
+
+    Runs in stage 6b AFTER the creative chain + exciter, BEFORE clip/limiter (build
+    density, then shave/limit the sum). Gated by --dry (a dynamics colour, like the
+    serial compressor)."""
+    if amount <= 0:
+        return audio
+    p = amount / 100.0
+    x = audio.astype(np.float32)
+    board = Pedalboard([Compressor(threshold_db=-30.0, ratio=6.0,
+                                   attack_ms=5.0, release_ms=150.0),
+                        Gain(gain_db=6.0)])        # makeup so the crushed copy carries
+    wet = board(x, sr)
+    return (x + (0.5 * p) * wet).astype(np.float32)
+
+
 def apply_softclip(audio, sr, amount, ceiling_db=-1.0):
     """Master soft-clipper — shaves fast transient peaks with a tanh curve so the
     limiter after it has far less to do (less gain-riding => less pump/distortion).

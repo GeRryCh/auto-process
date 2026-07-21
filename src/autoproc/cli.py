@@ -70,7 +70,8 @@ import soundfile as sf
 
 from .paths import CONFIG_AUTONAME
 from .dsp import (peak_normalize, align_tracks, load_eq_preset, build_chain,
-                  apply_exciter, apply_softclip, apply_limiter, apply_autotune,
+                  apply_exciter, apply_saturate, apply_parallel_compress,
+                  apply_softclip, apply_limiter, apply_autotune,
                   lufs, to_stereo, slice_pad)
 from .media import (run, media_duration, video_encode_args, loudnorm_wav,
                     fade_af_vf, find_sync_offset)
@@ -132,6 +133,18 @@ def main():
                          "GENERATE harmonics. Low (~3000, default) => presence; high (~8000) "
                          "=> true air. Sets the default for the bus AND per-track exciters; a "
                          "tracks[] \"exciter_hz\" overrides it per channel.")
+    ap.add_argument("--saturate", type=float, default=0.0,
+                    help="master saturation drive %% — gentle full-band tanh on the bus "
+                         "(stage 6b, at the HEAD before the compressor) that manufactures "
+                         "harmonic density/'glue'/warmth across the WHOLE mix. Unlike "
+                         "--exciter (HF only) and --clip (peaks only) it enriches every level. "
+                         "The density lever for a thin mix; 0=off. --dry disables it.")
+    ap.add_argument("--pcompress", type=float, default=0.0,
+                    help="master parallel (NY) compression blend %% — crushes a COPY of the "
+                         "bus hard and mixes it UNDER the dry mix (stage 6b, after the creative "
+                         "chain + exciter, before --clip) for density that KEEPS transient "
+                         "punch, unlike pushing serial --compress harder (which flattens/pumps). "
+                         "0=off. --dry disables it.")
     ap.add_argument("--clip", type=float, default=0.0,
                     help="master soft-clip drive %% — tanh peak-shaver on the bus (stage 6b, "
                          "just BEFORE the limiter) that rounds fast transients so the limiter "
@@ -455,6 +468,16 @@ def main():
         # Bus EQ (tonal, like per-track EQ) is NOT gated by --dry — only --no-eq.
         # It rides the HEAD of the bus chain (build_chain prepends eq_filters before
         # compress), so the whole mix is tonally shaped before the creative FX + limiter.
+        # full-band saturation rides the HEAD of the bus (before EQ/compress), adding
+        # harmonic density across the whole mix. Tone colour (harmonics) -> --dry gates it.
+        g_sat = 0.0 if args.dry else args.saturate
+        if g_sat > 0:
+            region = to_stereo(apply_saturate(region, sr_out, g_sat))
+            speak = float(np.max(np.abs(region)))
+            if speak > 0.99:
+                region *= 0.99 / speak
+            print(f"global saturation: {g_sat:g}% drive (full-band harmonic density)")
+
         bus_eq = load_eq_preset(args.eq) if (args.eq and not args.no_eq) else ()
         g = (0.0, 0.0, 0.0, 0.0) if args.dry \
             else (args.reverb, args.delay, args.chorus, args.compress)
@@ -475,6 +498,17 @@ def main():
                 region *= 0.99 / epeak
             print(f"global exciter: {g_exc:g}% @ {args.exciter_hz:g}Hz")
 
+        # parallel (NY) compression: a hard-crushed copy blended UNDER the dry sum for
+        # density that keeps transient punch. After the creative chain + exciter, BEFORE
+        # clip/limiter (build density, then shave/limit). Dynamics colour -> --dry gates it.
+        g_pcomp = 0.0 if args.dry else args.pcompress
+        if g_pcomp > 0:
+            region = apply_parallel_compress(region, sr_out, g_pcomp)
+            ppeak = float(np.max(np.abs(region)))
+            if ppeak > 0.99:
+                region *= 0.99 / ppeak
+            print(f"global parallel-comp: {g_pcomp:g}% blend (density + kept punch)")
+
         # master soft-clip: rounds transient peaks BEFORE the limiter, so the limiter
         # rides gain far less (less pump) and inter-sample overshoot is tamed. Level
         # tool, not tone — NOT gated by --dry.
@@ -489,7 +523,8 @@ def main():
             print(f"master limiter: {args.limit:g}% drive (crest crushed, "
                   f"-> louder loudnorm target reachable)")
 
-        if cutting or len(gchain) or g_exc > 0 or args.clip > 0 or args.limit > 0:
+        if (cutting or g_sat > 0 or len(gchain) or g_exc > 0 or g_pcomp > 0
+                or args.clip > 0 or args.limit > 0):
             master_src = os.path.join(tmp, "master_src.wav")
             sf.write(master_src, region, sr_out, subtype="PCM_24")
         else:

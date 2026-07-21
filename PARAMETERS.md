@@ -32,6 +32,8 @@ instead (independent — see below); a global knob and a per-track knob **stack*
 
 | CLI flag | config key | type | span | default | meaning |
 |----------|-----------|------|------|---------|---------|
+| `--saturate N`    | `saturate`     | float % | 0–100 | `0` | master **full-band saturation**: `tanh(x·drive)/tanh(drive)` (drive = `6·(N/100)` dB). Manufactures harmonic **density/glue/warmth** across the **whole** mix (every level) — unlike `--exciter` (HF only) or `--clip` (peaks only). Runs at the **head** of the bus (before compress). Bus-only; harmonic tone colour → **disabled by `--dry`** |
+| `--pcompress N`   | `pcompress`    | float % | 0–100 | `0` | master **parallel (NY) compression**: a hard-crushed copy (thr −30 / ratio 6 / +6 dB makeup) blended up to `0.5·(N/100)` under the unity dry mix. Density that **keeps transient punch** (the dry peaks survive on top), unlike pushing serial `--compress` harder. Runs after the creative chain + exciter, **before** `--clip`. Bus-only; **disabled by `--dry`** |
 | `--clip N`        | `clip`         | float % | 0–100 | `0` | master **soft-clipper**: `ceiling·tanh(x·drive/ceiling)` (drive = `12·(N/100)` dB pre-gain, ceiling −1 dBTP). Rounds fast transient peaks in the **waveform** so the limiter after it rides gain far less → less pump/distortion, and inter-sample overshoot is tamed. Runs **just before** `--limit`. Pair with a **lower** `--limit` for clean density. Bus-only; not disabled by `--dry` |
 | `--limit N`       | `limit`        | float % | 0–100 | `0` | master brickwall limiter **drive**: pre-gain = `12·(N/100)` dB into a `Limiter` @ −1 dBTP (release 100 ms). Crushes crest factor so loudnorm can reach a **louder** `lufs` target without clipping — the density/loudness lever a compressor's makeup gain can't provide. Sample-peak (feed `--clip` ahead of it to tame true-peak); bus-only; **not** disabled by `--dry` |
 | `--lufs N`        | `lufs`         | float LUFS | any; usable ≈ −24…−9 | `-14.0` | target integrated loudness (loudnorm pass); IG delivers ≈ −14 |
@@ -52,6 +54,16 @@ clipping even when the true peak is safe), while the soft-clipper shaves those p
 `70…100` + `lufs -9` for aggressive density (still cleaner than `limit` alone). Note:
 IG/Spotify/YouTube normalize playback to ≈ −14 LUFS, so the loudness win shows most on
 **non-normalized** playback (phone-local, downloads); the density/glue survives normalization.
+
+**The full density stack — `saturate` → `pcompress` → `clip` → `limit` → `lufs`.** To make a
+thin voice+piano mix sit tight against the ceiling like a commercial master, crush the crest
+factor FIRST (so loudnorm can raise the average without the peaks clipping), then raise `lufs`.
+`saturate` adds harmonic body across the whole mix; `pcompress` fills the quiet gaps while
+keeping transient punch; `clip`/`limit` shave the peaks. Measured (hands-up, both at −9 LUFS):
+`saturate 40 pcompress 30` cut crest **9.5 → 8.5 dB** and LRA **3.1 → 2.6 LU**, leaving enough
+peak headroom to then reach **−7 LUFS at −1.9 dB max** (`+ clip 70 limit 60 lufs -7`) — hugging
+the ceiling, 7 dB louder than a −14 master. `saturate`/`pcompress` are `--dry`-gated (they add
+harmonics/glue = tone), whereas `clip`/`limit`/`lufs` are pure level and always active.
 
 ## Inter-track alignment (stage 2)
 
@@ -92,7 +104,7 @@ A cut or `fade > 0` forces a video re-encode; neither → `-c:v copy`.
 | `--eq NAME`      | `eq`           | str  | eq-preset name/path | none | **master-bus** EQ preset applied ONCE to the mixed sum (stage 6b), at the **head** of the bus chain (before compress/exciter/clip/limit) — the tonal shaper for the whole mix (e.g. an air high-shelf for height), independent of and stacking with per-track `eq`. Bypassed by `--no-eq`. On a **dark** source a shelf only lifts what's there — pair it with `--exciter` (which *generates* the highs) |
 | `--no-eq`        | `no_eq`        | bool | true/false | `false` | bypass EQ everywhere — every track's per-track preset **and** the master-bus `--eq` |
 | `--no-autotune`  | `no_autotune`  | bool | true/false | `false` | bypass vocal pitch-correction on every track (each `tracks[].autotune`). Corrective like EQ → **NOT** turned off by `--dry`, only this flag |
-| `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress); level-norm + loudnorm + **EQ** (per-track and bus) still applied |
+| `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress + saturate/pcompress/exciter); level-norm + loudnorm + **EQ** + **autotune** still applied |
 | `--no-loudnorm`  | `no_loudnorm`  | bool | true/false | `false` | skip the LUFS loudness pass (keep raw mix level) |
 
 Config booleans are **one-way**: `true` in a config sets the flag default `True` and the

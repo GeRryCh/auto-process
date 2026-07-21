@@ -161,8 +161,16 @@ match C (`exciter: 50` added back — now ear-confirmed, not a blind change) and
 `_comment` rewritten to describe the actual chain + the audition decision. Reproduced:
 render measures −14.0 LUFS / −6.8 dBTP / 3.1 LU, matching C exactly.
 
-De-esser gate (#9): C won — watch for sibilance harshness on the exciter'd vocal. Not
-reported spitty yet, so #9 stays unbuilt unless the user flags it.
+**Update (after #6/#7 landed):** config progressed past C. A density-push audition (E/F/G)
+followed, and **variant G won** — `pcompress 30 + clip 70 + limit 60 + lufs -7`, **no
+saturation** (G was A/B'd vs F-with-saturation; sat not needed here). Config now:
+`compress 25, pcompress 30, clip 70, limit 60, exciter 50, eq bus-air, lufs -7`.
+Reproduced from config alone: **−7.0 LUFS / −1.0 dBTP / max −1.1 dB / LRA 2.7** — hugs the
+−1 ceiling. Loudness win is phone-local/download; IG normalizes to ~−14 so the durable
+gain is the density/glue.
+
+De-esser gate (#9): exciter50 still on AND now hard limiting (clip70/limit60) — watch for
+sibilance harshness. Not reported spitty yet, so #9 stays unbuilt unless the user flags it.
 
 ---
 
@@ -186,7 +194,17 @@ exciter, no gain**. The **global exciter (a height lever) is currently unused.**
 
 ---
 
-## 6. Full-band bus saturation — density/glue, not just HF  [NEW, not started]
+## 6. Full-band bus saturation — density/glue, not just HF  [DONE 2026-07-21]
+
+**Shipped:** `apply_saturate` (`tanh(x·drive)/tanh(drive)`, drive 0..6 dB) + global
+`--saturate` / config `saturate`, at the HEAD of stage 6b (before the EQ/compress
+chain). Full-band harmonic density — every level, not just peaks (`clip`) or highs
+(`exciter`). Gated by `--dry` (harmonic tone colour, like the exciter). Slug token
+`sat<N>`. Measured with #7 below.
+
+---
+
+### (original) Full-band bus saturation — density/glue, not just HF
 
 **Problem:** the only harmonic generator in the chain is the exciter, and it only
 saturates **above** its crossover (himid up). The lows/mids get no harmonic
@@ -208,7 +226,28 @@ lower default ceiling + no-ceiling mode), `cli.py` (stage 6b, before creative ch
 
 ---
 
-## 7. Parallel (New York) bus compression — dense but punchy  [NEW, not started]
+## 7. Parallel (New York) bus compression — dense but punchy  [DONE 2026-07-21]
+
+**Shipped:** `apply_parallel_compress` (crushed copy — Compressor thr −30 / ratio 6 /
++6 dB makeup — blended up to 0.5·wet under unity dry) + global `--pcompress` / config
+`pcompress`, in stage 6b AFTER the creative chain + exciter, BEFORE clip. Density that
+keeps transient punch. Gated by `--dry`. Slug token `pco<N>`.
+
+**Measured (6 + 7 together, hands-up, vs plain, both loudnorm'd to −9 LUFS):**
+- `--saturate 40 --pcompress 30`: crest **9.5 → 8.5 dB**, LRA **3.1 → 2.6 LU** — denser,
+  more consistent, and peaks sit LOWER (−2.9 vs −1.9 dBTP) so there's headroom to push
+  louder.
+- Cashing that headroom (`saturate 40 pcompress 30 clip 70 limit 60 lufs -7`): lands
+  **−7.0 LUFS / −1.7 dBTP / max −1.9 dB** — hugs the −1 ceiling like a commercial master,
+  7 dB louder than the shipped −14 config, still peak-safe. Rendered as audition
+  `F_pushed-lufs7.wav`; density-only version is `E_sat40-pc30.wav`.
+
+**Ear-confirm pending:** the numbers are clean; the user must A/B E/F for distortion +
+whether the density/loudness push sounds good before it goes in the config.
+
+---
+
+### (original) Parallel (New York) bus compression — dense but punchy
 
 **Problem:** bus `compress` is **serial** — it squashes transients to build density,
 which costs punch (that's the LRA-3.3 flatness in the baseline). No way to get
