@@ -54,6 +54,10 @@ track is pulled here, then `balance` offsets non-primary tracks).
 | `--no-sync`     | `no_sync`   | bool    | true/false | `false` | mux at zero offset, no detection |
 | `--min-score N` | `min_score` | float   | ≥ 0 | `8.0` | warn if auto-sync confidence (standard_score) is below this |
 
+By default the sync cross-correlates the **whole mix** against the camera audio. A `tracks[]`
+entry's `sync: true` narrows that reference to one track (see per-track keys) — use it when the
+camera mic captured only that track.
+
 ## Output cut + fade (stages 7–8)
 
 | CLI flag | config key | type | span | default | meaning |
@@ -102,6 +106,7 @@ Unknown keys → error.
 |-----|------|------|---------|---------|
 | `name`      | str  | — | positional bind | a `.wav` path, or a basename matched among discovered wavs (`.wav` appended if extensionless). Resolution order: absolute → discovered basename → relative to `song_dir` → relative to config dir |
 | `primary`   | bool | true/false | first bound track | marks the alignment + loudness reference; **exactly one** across all tracks (>1 → error) |
+| `sync`      | bool | true/false | `false` (whole mix) | use **this track alone** as the video-sync reference (stage 6) instead of the mixed sum — for when the camera mic caught only this track. At most one (>1 → error); no effect without a video |
 | `balance`   | float % | `> 0` | `100` | loudness as a percent of the **primary's** loudness; `10·log2(balance/100)` dB offset. **Not allowed on the primary** (→ error) |
 | `reverb`    | float % | 0–100 | `0` | this track's channel reverb (independent of the global bus `--reverb`; absent → 0, no inheritance) |
 | `delay`     | float % | 0–100 | `0` | this track's channel delay (independent of the global bus `--delay`) |
