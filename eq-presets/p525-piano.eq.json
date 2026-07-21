@@ -1,0 +1,11 @@
+{
+  "name": "p525-piano",
+  "_comment": "YAMAHA P525 digital piano, but captured DARK — FFT of this take (rfft band energy, hann): centroid ~383Hz, 95% rolloff ~825Hz, energy piled 120-500Hz, HF decays ~10-12dB/band above 3kHz and hits the noise floor (~-77dB rel-total) by 8kHz. That is NOT the P525 line-out (which is crisp with hammer transients to 10kHz+) — it's an off-axis / covered / distant mic on the instrument, like the lav sources. So: DO NOT add a high-shelf above 8kHz (nothing is there — a boost only lifts hiss). Real content, and thus the efficient place to add brightness, is the 2-4kHz himid (measured -23dB @2-3k). Dominant low-mid resonance/boom sits at 250Hz. For genuine air/sparkle on this dark source use the per-track `exciter` knob (parallel harmonic generator, manufactures top from midrange) — EQ can only shape captured energy. Values: measured spectrum + piano cheat sheets (iZotope/Abletunes/MusicGuyMixing). Audition; back off if body thins.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 40,   "gain_db": 0,    "q": 0.7, "_note": "subsonic/rumble only; piano bass fundamentals (A0=27.5Hz but 20-60Hz measured -46dB, thin) — 60-120Hz is strong body, keep it. Low HPF so low notes stay full" },
+    { "type": "peak",       "freq_hz": 250,  "gain_db": -3.5, "q": 1.1, "_note": "KEY MOVE: tame the measured boom/mud resonance — 250Hz is the dominant low-mid peak on this dark capture; over-boomy without it" },
+    { "type": "peak",       "freq_hz": 500,  "gain_db": -2.0, "q": 1.2, "_note": "reduce low-mid boxiness/'cardboard' (secondary energy lobe ~500Hz)" },
+    { "type": "peak",       "freq_hz": 3000, "gain_db": 3.5,  "q": 1.0, "_note": "presence/attack + note definition — himid (2-4kHz) is where the source has real captured content (-23dB @2-3k), so this boost lands hard and is the efficient brightness band. Lets the piano cut past the vocal" },
+    { "type": "high_shelf", "freq_hz": 6000, "gain_db": 2.0,  "q": 0.7, "_note": "small lift of the LAST real HF edge (4-6kHz still has -48..-60dB signal). Do NOT push higher/harder — above 8kHz is dead (noise floor). For true air/sparkle use the exciter knob instead, not a bigger shelf" }
+  ]
+}
