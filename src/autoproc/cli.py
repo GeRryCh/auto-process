@@ -69,7 +69,8 @@ import soundfile as sf
 
 from .paths import CONFIG_AUTONAME
 from .dsp import (peak_normalize, align_tracks, load_eq_preset, build_chain,
-                  apply_exciter, apply_limiter, lufs, to_stereo, slice_pad)
+                  apply_exciter, apply_softclip, apply_limiter, lufs, to_stereo,
+                  slice_pad)
 from .media import (run, media_duration, video_encode_args, loudnorm_wav,
                     fade_af_vf, find_sync_offset)
 from .config import resolve_config_path, load_config, parse_timecode
@@ -130,11 +131,17 @@ def main():
                          "GENERATE harmonics. Low (~3000, default) => presence; high (~8000) "
                          "=> true air. Sets the default for the bus AND per-track exciters; a "
                          "tracks[] \"exciter_hz\" overrides it per channel.")
+    ap.add_argument("--clip", type=float, default=0.0,
+                    help="master soft-clip drive %% — tanh peak-shaver on the bus (stage 6b, "
+                         "just BEFORE the limiter) that rounds fast transients so the limiter "
+                         "rides gain far less (less pump/distortion) and inter-sample overshoot "
+                         "is tamed. Pair with a LOWER --limit for clean density; 0=off. Not "
+                         "disabled by --dry (colours level, not tone).")
     ap.add_argument("--limit", type=float, default=0.0,
                     help="master limiter drive %% — brickwall limiter on the bus (stage 6b, "
-                         "after all FX, before loudnorm) that crushes crest factor so loudnorm "
-                         "can hit a LOUDER target without clipping. The density/loudness lever; "
-                         "0=off. Not disabled by --dry (colours level, not tone).")
+                         "after all FX + --clip, before loudnorm) that crushes crest factor so "
+                         "loudnorm can hit a LOUDER target without clipping. The density/loudness "
+                         "lever; 0=off. Not disabled by --dry (colours level, not tone).")
     ap.add_argument("--eq",
                     help="master-bus EQ preset (eq-presets/ name or path) applied ONCE to the "
                          "mixed sum at stage 6b — the tonal shaper for the whole mix (e.g. an air "
@@ -453,14 +460,21 @@ def main():
                 region *= 0.99 / epeak
             print(f"global exciter: {g_exc:g}% @ {args.exciter_hz:g}Hz")
 
-        # master limiter: LAST bus link (after all creative FX), the loudness/density
-        # lever. NOT gated by --dry — it shapes level, not tone (like loudnorm below).
+        # master soft-clip: rounds transient peaks BEFORE the limiter, so the limiter
+        # rides gain far less (less pump) and inter-sample overshoot is tamed. Level
+        # tool, not tone — NOT gated by --dry.
+        if args.clip > 0:
+            region = apply_softclip(region, sr_out, args.clip)
+            print(f"master soft-clip: {args.clip:g}% drive (peaks shaved before limiter)")
+
+        # master limiter: LAST bus link (after all creative FX + soft-clip), the
+        # loudness/density lever. NOT gated by --dry — shapes level, not tone.
         if args.limit > 0:
             region = apply_limiter(region, sr_out, args.limit)
             print(f"master limiter: {args.limit:g}% drive (crest crushed, "
                   f"-> louder loudnorm target reachable)")
 
-        if cutting or len(gchain) or g_exc > 0 or args.limit > 0:
+        if cutting or len(gchain) or g_exc > 0 or args.clip > 0 or args.limit > 0:
             master_src = os.path.join(tmp, "master_src.wav")
             sf.write(master_src, region, sr_out, subtype="PCM_24")
         else:

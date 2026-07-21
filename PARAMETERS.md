@@ -32,7 +32,8 @@ instead (independent — see below); a global knob and a per-track knob **stack*
 
 | CLI flag | config key | type | span | default | meaning |
 |----------|-----------|------|------|---------|---------|
-| `--limit N`       | `limit`        | float % | 0–100 | `0` | master brickwall limiter **drive**: pre-gain = `12·(N/100)` dB into a `Limiter` @ −1 dBTP (release 100 ms). Crushes crest factor so loudnorm can reach a **louder** `lufs` target without clipping — the density/loudness lever a compressor's makeup gain can't provide. Bus-only (no per-track key); **not** disabled by `--dry` (colours level, not tone) |
+| `--clip N`        | `clip`         | float % | 0–100 | `0` | master **soft-clipper**: `ceiling·tanh(x·drive/ceiling)` (drive = `12·(N/100)` dB pre-gain, ceiling −1 dBTP). Rounds fast transient peaks in the **waveform** so the limiter after it rides gain far less → less pump/distortion, and inter-sample overshoot is tamed. Runs **just before** `--limit`. Pair with a **lower** `--limit` for clean density. Bus-only; not disabled by `--dry` |
+| `--limit N`       | `limit`        | float % | 0–100 | `0` | master brickwall limiter **drive**: pre-gain = `12·(N/100)` dB into a `Limiter` @ −1 dBTP (release 100 ms). Crushes crest factor so loudnorm can reach a **louder** `lufs` target without clipping — the density/loudness lever a compressor's makeup gain can't provide. Sample-peak (feed `--clip` ahead of it to tame true-peak); bus-only; **not** disabled by `--dry` |
 | `--lufs N`        | `lufs`         | float LUFS | any; usable ≈ −24…−9 | `-14.0` | target integrated loudness (loudnorm pass); IG delivers ≈ −14 |
 | `--gain N`        | `gain`         | float dB   | any (±) | `0.0` | output gain applied **after** loudnorm; may push past the −1 dBTP ceiling and clip (loud-escape hatch) |
 | `--headroom-db N` | `headroom_db`  | float dBFS | ≤ 0 | `-3.0` | pre-effect peak-normalize target; rescues 32-bit-float clipping |
@@ -40,13 +41,17 @@ instead (independent — see below); a global knob and a per-track knob **stack*
 Internal working loudness before mixing is `WORK_LUFS = −18.0` (not user-facing; every
 track is pulled here, then `balance` offsets non-primary tracks).
 
-**Getting louder — `limit` + `lufs` together.** loudnorm for cuts is two-pass **linear**
-(shifts a static gain, hard-capped at −1 dBTP), so lowering `lufs` **alone** just undershoots:
-a mix peaking at −1 dBTP can't be lifted further. `limit` first squashes the crest so the same
-target lands with headroom to spare, letting you set `lufs` to −10/−9 cleanly. `limit 50`
-(6 dB drive) + `lufs -10` is a musical starting point (LRA ≈ 4); `limit 65…100` + `lufs -9`
-is aggressive (watch for pump/distortion). Note: IG/Spotify/YouTube normalize playback to
-≈ −14 LUFS, so the win shows most on **non-normalized** playback (phone-local, downloads).
+**Getting louder — `clip` + `limit` + `lufs` together.** loudnorm for cuts is two-pass
+**linear** (shifts a static gain, hard-capped at −1 dBTP), so lowering `lufs` **alone** just
+undershoots: a mix peaking at −1 dBTP can't be lifted further. `clip` + `limit` first squash
+the crest so the same target lands with headroom to spare, letting you set `lufs` to −10/−9
+cleanly. Prefer **`clip` doing the peak work + a lighter `limit`** over a heavy `limit` alone
+— a limiter driven hard (`limit 90` ≈ 11 dB) **pumps/distorts audibly** (it sounds like
+clipping even when the true peak is safe), while the soft-clipper shaves those peaks smoothly.
+`clip 50` + `limit 50` + `lufs -10` is a clean musical start (LRA ≈ 3–4); push both toward
+`70…100` + `lufs -9` for aggressive density (still cleaner than `limit` alone). Note:
+IG/Spotify/YouTube normalize playback to ≈ −14 LUFS, so the loudness win shows most on
+**non-normalized** playback (phone-local, downloads); the density/glue survives normalization.
 
 ## Inter-track alignment (stage 2)
 

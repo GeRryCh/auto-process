@@ -201,6 +201,26 @@ def apply_exciter(audio, sr, amount, hp_hz=3000.0):
     return (audio + (0.6 * p) * sat).astype(np.float32)
 
 
+def apply_softclip(audio, sr, amount, ceiling_db=-1.0):
+    """Master soft-clipper — shaves fast transient peaks with a tanh curve so the
+    limiter after it has far less to do (less gain-riding => less pump/distortion).
+
+    `amount` percent (0 => bypass) drives the signal harder into the curve
+    (0..12 dB pre-gain). The waveshaper is `ceiling * tanh(x·drive / ceiling)`:
+    low-level signal passes ~linear, only peaks approaching the ceiling round off,
+    and nothing exits above `ceiling_db`. Because it rounds peaks in the WAVEFORM
+    (not just sample values) it also tames inter-sample/true-peak overshoot the
+    sample-peak Limiter can't see. Runs on the bus just BEFORE apply_limiter.
+
+    NOT gated by --dry (colours level, not tone), like the limiter/loudnorm."""
+    if amount <= 0:
+        return audio
+    drive = 10.0 ** (12.0 * (amount / 100.0) / 20.0)     # 0..12 dB pre-gain, linear
+    ceil = 10.0 ** (ceiling_db / 20.0)
+    x = audio.astype(np.float32)
+    return (ceil * np.tanh(x * drive / ceil)).astype(np.float32)
+
+
 def apply_limiter(audio, sr, amount, ceiling_db=-1.0, release_ms=100.0):
     """Master brickwall limiter with drive — the LOUDNESS/density knob. `amount` percent
     (0 => bypass) sets how hard the mix is pushed INTO the limiter (0..12 dB pre-gain);

@@ -95,7 +95,22 @@ knob), `cli.py`, `config.py`, `naming.py`, `PARAMETERS.md`.
 
 ---
 
-## 3. Soft-clipper before the limiter — density without pump  [MED]
+## 3. Soft-clipper before the limiter — density without pump  [DONE]
+
+**Shipped:** `apply_softclip` (tanh `ceiling·tanh(x·drive/ceiling)`, drive `12·(N/100)` dB)
++ global `--clip` / config `clip`, running in stage 6b **just before** `apply_limiter`.
+Rounds transient peaks in the waveform so the limiter rides gain far less. **Hypothesis**
+(not yet ear-confirmed): the `limit 90` = 10.8 dB drive is what the user heard as "clips"
+(the `-3` render measured −1.3 dBTP — no digital overflow, so the artifact is limiter
+pump/distortion, not sample clipping). `clip 50 + limit 50` replaces `limit 90` in the
+config as the candidate fix; measures −14 LUFS / −6.8 dBTP (peak-safe — but that does NOT
+prove the audible artifact is gone; only a listening test can). A/B set rendered to
+`songs/hands-up-audition/` for the user to adjudicate. Also tames inter-sample peaks
+(partial #4b). Original writeup below.
+
+---
+
+### (original) Soft-clipper before the limiter — density without pump  [MED]
 
 **Problem:** `limit 90` = 10.8 dB pre-gain straight into pedalboard `Limiter`.
 A limiter alone at that drive **pumps** (audible level breathing on transients).
