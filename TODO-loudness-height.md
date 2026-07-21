@@ -1,0 +1,156 @@
+# TODO — density / height / loudness improvements
+
+Investigation of what the current mastering chain is missing for **density**,
+**height** (top-end air), and **loudness**. Findings ranked by leverage. Each item
+is a discrete change; the config-only tuning at the end sits on top of the code work.
+
+## Measured baseline (2026-07-21)
+
+Latest render `hands-up_master_com25-lim90-t1rev8-t1com30-t1eq-lav2-sol-2.wav`
+(`compress 25` / `limit 90` / `lufs -10`), measured with
+`ffmpeg -af loudnorm=print_format=summary`:
+
+| metric | value | reading |
+|--------|-------|---------|
+| Input Integrated | **−10.0 LUFS** | hits the `lufs -10` target exactly |
+| Input True Peak  | **−2.3 dBTP**  | **1.3 dB UNDER** the −1 ceiling — free loudness on the table |
+| Input LRA        | **3.3 LU**     | already heavily compressed (little dynamic range left) |
+
+Takeaway: the limiter+loudnorm chain is *not* clipping and *not* undershooting the
+integrated target — but it leaves **1.3 dB of true-peak headroom unused**, so a
+louder target is reachable cleanly, and the remaining wins are **tone/height**
+(where the thinness lives), not raw gain.
+
+---
+
+## 1. Master-bus EQ — the missing "height" lever  [DONE — but source-limited]
+
+**Shipped:** global `--eq` / config `eq` string key → `bus-air` preset (high-shelf
+10 kHz +2.5, peak 14 kHz +1.5), applied at the head of the bus chain (stage 6b),
+honors `--no-eq`. FFT-verified lift: air +1.7 dB, top +3.1 dB.
+
+**BUT (measured):** the mix holds only **0.01% of energy in the air band** (dark lav,
+no captured HF). The shelf lifts near-silence → audibly marginal. Confirms **#2
+(exciter crossover) is the actual height lever** — only the exciter GENERATES the
+missing harmonics; keep bus EQ to lift them once they exist. Original writeup below.
+
+---
+
+### (original) Master-bus EQ — the missing "height" lever  [HIGH]
+
+**Problem:** `eq` is a **per-track** key only (`tracks[].eq` → `load_eq_preset`).
+There is **no way to shelf the mixed sum.** Air/height (8–16 kHz) on the whole mix
+cannot be lifted after the mix — you can only EQ vocals and piano separately, each
+before the LUFS-match. No global tonal shaping of the bus.
+
+**Fix:** add a global `--eq` / config `eq` that loads an `eq-presets/` preset and
+runs it on the bus at stage 6b (alongside the other master-bus FX). This is the
+single biggest missing tool for "height" — one high-shelf on the sum lifts air
+across everything at once.
+
+**Touches:** `cli.py` (arg + stage 6b application, before/after the creative
+chain — decide order vs exciter), `config.py` (`eq` as a global string key, add to
+a new string-key set), `naming.py` (slug token, e.g. `buseq-<name>`), `PARAMETERS.md`.
+
+**Open decision:** bus EQ before or after the bus exciter? Recommend **EQ first,
+then exciter** (excite the already-shaped top), matching the per-track order.
+
+---
+
+## 2. Exciter is fixed at 3 kHz — makes presence, not air  [HIGH]
+
+**Problem:** `apply_exciter(..., hp_hz=3000.0)` highpasses @ 3 kHz before
+saturating. The generated harmonics start at 3 kHz — that is **presence** (3–8 kHz),
+not **air** (8–16 kHz). For a genuinely dark lav source you want a *second*, higher
+crossover to manufacture true top-octave air without harshening the presence region.
+
+**Fix options:**
+- (a) Expose `hp_hz` as a knob (per-track + global), so a high setting (~8 kHz)
+  targets air specifically.
+- (b) Two-band exciter: a presence band (~3 kHz) and an air band (~8–10 kHz) with
+  independent amounts.
+
+Recommend **(a)** first (small, composable); revisit (b) if one band can't do both.
+
+**Touches:** `dsp.py` (`apply_exciter` already takes `hp_hz`; thread it from a
+knob), `cli.py`, `config.py`, `naming.py`, `PARAMETERS.md`.
+
+---
+
+## 3. Soft-clipper before the limiter — density without pump  [MED]
+
+**Problem:** `limit 90` = 10.8 dB pre-gain straight into pedalboard `Limiter`.
+A limiter alone at that drive **pumps** (audible level breathing on transients).
+The standard loudness recipe is **soft-clip transient peaks first, then limit** —
+the clipper shaves the fast peaks (inaudible on short transients), so the limiter
+does far less gain-riding → more density, less pump.
+
+**Fix:** add a `--clip N` bus stage (tanh/cubic soft-clip at a ceiling) ahead of
+`apply_limiter` in stage 6b. Percent → clip drive.
+
+**Touches:** `dsp.py` (new `apply_softclip`), `cli.py` (stage 6b, before limiter),
+`config.py` (`clip` num key), `naming.py`, `PARAMETERS.md`.
+
+**Note:** overlaps with #4 — a soft-clipper is also the cleanest way to tame
+inter-sample peaks. Consider building #3 and #4 together.
+
+---
+
+## 4. True-peak headroom is unused — reach a louder target  [MED]
+
+**Problem (measured):** loudnorm's linear two-pass caps at `TP=-1.0`, but the
+current render lands at **−2.3 dBTP** — 1.3 dB of ceiling is never used. The
+integrated target (`-10`) is the binding constraint, not the peak. Pedalboard
+`Limiter` is **sample-peak**, not true-peak, so it holds sample peaks at −1 while
+true peaks sit lower/higher unpredictably; loudnorm then makes the mix quieter than
+it could be.
+
+**Fix:** two independent levers —
+- (a) **Cheap:** just push `lufs` to −9 (headroom measured to exist). Config-only,
+  no code. Verify TP stays ≤ −1 after.
+- (b) **Proper:** make `apply_limiter` true-peak aware (oversample, or feed a
+  soft-clipper #3 to kill inter-sample peaks) so the −1 dBTP ceiling is actually
+  filled and the integrated target can rise safely.
+
+Recommend **(a) immediately** (free 1.3 dB is sitting there), **(b)** as part of #3.
+
+**DONE (4a):** hands-up `lufs -9`. Remeasured: **−9.0 LUFS, TP −1.3 dBTP** (safe,
+under −1). +1 dB louder, no clipping. (4b still open — build with #3.)
+
+---
+
+## 5. Config drift — hands-up/autoproc.json vs its own `_comment`  [LOW]
+
+**Problem:** `songs/hands-up/autoproc.json` `_comment` claims the base is
+"sex-on-fire monitoring setup (bus compress50/reverb12/exciter40/gain1.5)" but the
+actual keys are `compress 25` / `limit 90` / `lufs -10` — **no bus reverb, no bus
+exciter, no gain**. The **global exciter (a height lever) is currently unused.**
+`limit` was also raised 50 → 90 since the comment was written.
+
+**Fix:** after the code work lands, retune hands-up deliberately and rewrite the
+`_comment` to match. Candidate direction (validate by ear + FFT):
+- `lufs -9` (claim the free 1.3 dB — item 4a)
+- global bus `eq` = a gentle air high-shelf (item 1)
+- global `exciter` ~20–30 targeting ~8 kHz once #2 lands (real air)
+- reconsider `limit 90` → ~60–70 once a soft-clipper (#3) shares the load
+- keep `compress 25` bus glue
+
+**Touches:** `songs/hands-up/autoproc.json` only. Do last, on top of new levers.
+
+---
+
+## Suggested order
+
+1. **4a** — bump `lufs -9`, remeasure TP (free, config-only, do now).
+2. **1** — master-bus EQ (biggest height lever).
+3. **3 + 4b** — soft-clipper + true-peak-aware limiter together (density, clean loudness).
+4. **2** — exciter crossover knob (true air on the dark lav).
+5. **5** — retune hands-up config + fix its `_comment` on top of all of the above.
+
+## Constraints (from CLAUDE.md — don't violate)
+
+- Test-run with `--no-video` (audio-only, fast) unless the change touches video sync/cut/fade/mux.
+- Measure HF with **FFT band sums** (numpy rfft, hann), **never** biquad `highpass,lowpass` bands (skirts bleed).
+- Write scratch renders **outside** `song_dir` (else discovered as input tracks).
+- **Do NOT edit** the shared `lav2-solo-vocal.eq.json` (sex-on-fire uses it) — make a variant.
+- Bus FX stay at stage 6b (after video sync, before loudnorm) — never fold globals into the per-track chain.
