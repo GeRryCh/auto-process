@@ -27,13 +27,14 @@ def config_slug(args, tracks):
     Per-track tokens are keyed by 1-based track index (t2bal90, t1eq-guitar-lead).
     No network/API call -- always available, used as the --suffix sgpt fallback too."""
     parts = []
-    for name, default in (("reverb", 0.0), ("delay", 0.0), ("chorus", 0.0), ("compress", 0.0)):
+    for name, default in (("reverb", 0.0), ("delay", 0.0), ("chorus", 0.0),
+                          ("compress", 0.0), ("exciter", 0.0)):
         v = getattr(args, name)
         if v != default:
             parts.append(f"{name[:3]}{_fmt_num(v)}")
     for tr in tracks:
         i, spec = tr["idx"], tr["spec"]
-        for name in ("reverb", "delay", "chorus", "compress"):
+        for name in ("reverb", "delay", "chorus", "compress", "exciter"):
             if name in spec:
                 parts.append(f"t{i}{name[:3]}{_fmt_num(spec[name])}")
         if spec.get("eq"):

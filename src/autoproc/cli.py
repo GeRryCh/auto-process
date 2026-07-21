@@ -69,7 +69,7 @@ import soundfile as sf
 
 from .paths import CONFIG_AUTONAME
 from .dsp import (peak_normalize, align_tracks, load_eq_preset, build_chain,
-                  lufs, to_stereo, slice_pad)
+                  apply_exciter, lufs, to_stereo, slice_pad)
 from .media import (run, media_duration, video_encode_args, loudnorm_wav,
                     fade_af_vf, find_sync_offset)
 from .config import resolve_config_path, load_config, parse_timecode
@@ -120,6 +120,11 @@ def main():
     for name, default in (("reverb", 0), ("delay", 0), ("chorus", 0), ("compress", 0)):
         ap.add_argument(f"--{name}", type=float, default=default,
                         help=f"{name} amount %% for every track")
+    ap.add_argument("--exciter", type=float, default=0.0,
+                    help="harmonic exciter amount %% — parallel HF saturation on the "
+                         "master bus that GENERATES top-end air/presence (adds highs a "
+                         "shelf EQ can't on a dark source that recorded no HF). A config "
+                         "tracks[] \"exciter\" knob adds it per channel too. --dry disables it.")
     ap.add_argument("--no-eq", action="store_true",
                     help="bypass EQ on every track even if a config sets per-track EQ presets")
 
@@ -262,7 +267,7 @@ def main():
     def knob(spec, name):
         # per-track creative knob: absent => 0 (does NOT inherit the global —
         # globals are a separate master-bus stage, applied to the mix in stage 6b).
-        if args.dry and name in ("reverb", "delay", "chorus", "compress"):
+        if args.dry and name in ("reverb", "delay", "chorus", "compress", "exciter"):
             return 0.0                       # --dry forces every creative effect off
         return spec.get(name, 0.0)
 
@@ -303,11 +308,15 @@ def main():
                                 eq_filters=eq_filters)
             wet = chain(tr["audio"], sr_out) if len(chain) else tr["audio"]
             tr["wet"] = to_stereo(wet)
+            exc = knob(spec, "exciter")
+            if exc > 0:                        # parallel HF-saturation, per channel
+                tr["wet"] = apply_exciter(tr["wet"], sr_out, exc)
             print(f"  track{tr['idx']}: eq={eq_note} "
                   f"reverb={knob(spec,'reverb'):g} "
                   f"delay={knob(spec,'delay'):g} "
                   f"chorus={knob(spec,'chorus'):g} "
-                  f"compress={knob(spec,'compress'):g}")
+                  f"compress={knob(spec,'compress'):g} "
+                  f"exciter={exc:g}")
 
         # ---- 3: LUFS-match every track to a common working level, then apply per-track balance ----
         WORK_LUFS = -18.0
@@ -400,8 +409,15 @@ def main():
                 region *= 0.99 / gpeak
             print(f"global bus FX: reverb={g[0]:g} delay={g[1]:g} "
                   f"chorus={g[2]:g} compress={g[3]:g}")
+        g_exc = 0.0 if args.dry else args.exciter
+        if g_exc > 0:                          # bus exciter: run AFTER the creative FX
+            region = apply_exciter(region, sr_out, g_exc)
+            epeak = float(np.max(np.abs(region)))
+            if epeak > 0.99:
+                region *= 0.99 / epeak
+            print(f"global exciter: {g_exc:g}%")
 
-        if cutting or len(gchain):
+        if cutting or len(gchain) or g_exc > 0:
             master_src = os.path.join(tmp, "master_src.wav")
             sf.write(master_src, region, sr_out, subtype="PCM_24")
         else:

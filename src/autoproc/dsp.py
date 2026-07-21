@@ -179,6 +179,28 @@ def build_chain(reverb, delay, chorus, compress, eq_filters=()):
     return Pedalboard(plugins)
 
 
+def apply_exciter(audio, sr, amount, hp_hz=3000.0):
+    """Parallel harmonic exciter: highpass a copy, tanh-saturate it (which GENERATES
+    new higher harmonics), re-highpass so only the highs/harmonics survive, blend back.
+
+    Unlike a shelf EQ — which can only boost energy the mic already captured — this
+    manufactures top-end from the midrange content, so it adds air/presence on a source
+    that recorded almost nothing above ~5kHz (e.g. off-axis / under-fabric lav mics).
+    `amount` is a percent knob (0 => bypass, returns the input untouched). Runs in
+    parallel (dry + wet blend), not as a serial pedalboard plugin, so the lows stay clean.
+    """
+    if amount <= 0:
+        return audio
+    p = amount / 100.0
+    board = Pedalboard([HighpassFilter(cutoff_frequency_hz=hp_hz)])
+    hi = board(audio.astype(np.float32), sr)
+    drive = 3.0 + 9.0 * p                       # 3..12: harder push -> more harmonics
+    ref = float(np.max(np.abs(hi))) or 1.0      # preserve the pre-saturation peak
+    sat = np.tanh(hi * drive) / np.tanh(drive) * ref
+    sat = board(sat.astype(np.float32), sr)     # keep only the generated highs
+    return (audio + (0.6 * p) * sat).astype(np.float32)
+
+
 def to_stereo(audio):
     """Return an (n, 2) float array regardless of mono/stereo input."""
     if audio.ndim == 1:

@@ -20,7 +20,7 @@ works verbatim. `pip install -e .` (see `pyproject.toml`) also exposes an `auto-
 | file | holds |
 |------|-------|
 | `src/autoproc/paths.py`   | repo-root-anchored `EQ_PRESET_DIR` / `CONFIG_DIR` / `CONFIG_AUTONAME` (presets + configs live at the **repo root**, not beside the package — the anchor walks 3 dirs up from `paths.py`). |
-| `src/autoproc/dsp.py`     | pure-numpy/pedalboard DSP: `peak_normalize`, `lufs`, `find_track_offset`, `align_tracks`, `load_eq_preset`, `build_chain`, `to_stereo`, `slice_pad`. Nothing shells out. |
+| `src/autoproc/dsp.py`     | pure-numpy/pedalboard DSP: `peak_normalize`, `lufs`, `find_track_offset`, `align_tracks`, `load_eq_preset`, `build_chain`, `apply_exciter`, `to_stereo`, `slice_pad`. Nothing shells out. |
 | `src/autoproc/media.py`   | ffmpeg/ffprobe glue + waveform sync: `run`, `make_proxy`, `media_duration`, `video_encode_args`, `loudnorm_wav`, `fade_af_vf`, `find_sync_offset`. |
 | `src/autoproc/config.py`  | JSON processing-config parsing + `parse_timecode` (the `CONFIG_*` key sets, `load_config`, `_cfg_*`). |
 | `src/autoproc/tracks.py`  | folder discovery + track binding: `discover`, `is_own_output`, `bind_tracks`, the `VIDEO_EXTS`/`OUTPUT_*` consts. |
@@ -65,7 +65,8 @@ depend on the ordering:
    the old two-track trim for N=2). The mics arm at slightly different times; mixing at sample 0
    causes slapback.
 3. **per-track effect chain** (`build_chain`): **EQ preset filters first**, then compress/chorus/
-   delay/reverb. These are the **per-track** knobs only (`knob(spec, name)`, absent → 0). They do
+   delay/reverb, then (if the track's `exciter` knob > 0) `apply_exciter` as a **parallel** tail.
+   These are the **per-track** knobs only (`knob(spec, name)`, absent → 0). They do
    **not** inherit the global flags — the globals are a separate master-bus stage (6b).
 4. **LUFS-match + per-track `balance`**: every track measured (`lufs()`, BS.1770 via pyloudnorm),
    pulled to a common `WORK_LUFS`; the primary stays there, each non-primary is offset by its own
@@ -74,12 +75,14 @@ depend on the ordering:
 6. **video sync** (`find_sync_offset`, BBC audio-offset-finder) — only when a video exists. Runs on
    the **pre-loudnorm** mix (cross-correlation is level-independent) so the cut can be taken on the
    camera clock *before* loudnorm.
-6b. **global master-bus FX** (`build_chain(args.reverb, args.delay, args.chorus, args.compress)`):
-   the global creative knobs applied **once** to the mixed sum — a real bus stage, not a per-track
-   default. Runs on the already-carved region (stage 7's `slice_pad` output when cutting), i.e.
-   **after** the cut and **after** video sync (stage 6), so time-based FX (delay/reverb) can't smear
-   the cross-correlation offset; **before** loudnorm so the target lands on the fully-effected clip.
-   `--dry` zeroes all four. Skipped (no re-write) when every global knob is 0.
+6b. **global master-bus FX** (`build_chain(args.reverb, args.delay, args.chorus, args.compress)`,
+   then global `apply_exciter(args.exciter)`): the global creative knobs applied **once** to the
+   mixed sum — a real bus stage, not a per-track default. Runs on the already-carved region (stage
+   7's `slice_pad` output when cutting), i.e. **after** the cut and **after** video sync (stage 6),
+   so time-based FX (delay/reverb) can't smear the cross-correlation offset; **before** loudnorm so
+   the target lands on the fully-effected clip. The exciter runs **after** the creative chain (so it
+   excites the fully-effected sum). `--dry` zeroes all five. Skipped (no re-write) when every global
+   knob **and** the exciter are 0.
 7. **cut + loudnorm** (order matters): when cutting, `slice_pad` carves the kept region out of the
    mix on its OWN clock (camera `t` → master `t − offset`, both offset signs), the global bus FX
    (6b) is applied to that region, THEN `loudnorm_wav` normalizes **just that region** — two-pass
@@ -173,7 +176,7 @@ the global knobs go to `ap.set_defaults()`, the tracks list flows straight to `b
 enters argparse). `load_config` **ignores any `_`-prefixed key**. A **top-level `name`** maps to the
 `--name` dest (output basename, `<base>_master…`, overriding the folder/track default; `-o` still wins).
 Per-track validation is `_cfg_track()`: keys `name`/`primary`/`balance`/`reverb`/`delay`/`chorus`/
-`compress`/`eq`, only those present are kept in the spec.
+`compress`/`exciter`/`eq`, only those present are kept in the spec.
 
 - **Old-schema migration errors**: a top-level `balance` or a `track1`/`track2` section is a hard
   `sys.exit` pointing at the new `tracks[]` schema (they were the pre-multitrack shape).
@@ -208,6 +211,19 @@ Per-track validation is `_cfg_track()`: keys `name`/`primary`/`balance`/`reverb`
 
 - Effect knobs are **percents** (0=off, 100=full), not raw params — `build_chain` maps percent→
   plugin values (e.g. compress % → ratio + makeup gain).
+- **Exciter is a parallel harmonic generator, not an EQ.** `apply_exciter` highpasses a copy (@3 kHz),
+  tanh-saturates it to *manufacture* new high harmonics, re-highpasses, and blends back (percent →
+  drive + wet mix). A shelf EQ can only lift energy the mic captured; the exciter creates top-end from
+  midrange content, so it's the lever for a dark source (off-axis/under-fabric lav mics) that recorded
+  almost nothing above ~5 kHz. It is **not** in `build_chain` (that's a serial chain) — it runs as a
+  separate tail per track (stage 3) and on the bus (stage 6b, after the creative FX). `exciter` is a
+  per-track `tracks[]` knob **and** a global `--exciter` flag; both stack (channel + bus), like the
+  other creative knobs. `--dry` disables it (unlike EQ). **Measure highs with FFT band sums (numpy
+  `rfft`, hann window, energy per band), never biquad `highpass,lowpass` band filters** — the biquads'
+  12 dB/oct skirts bleed himid (2–5 kHz) into the "air" band (8–16 kHz) and swamp real HF changes (a
+  +5 dB shelf then reads as ~+1 dB, falsely "EQ does nothing"). Use rfft band energy for any
+  before/after HF comparison; write scratch renders **outside** `song_dir` (or they get discovered as
+  input tracks on the next run — only `*_master.*` names are excluded by `is_own_output`).
 - All intermediate work happens in a `tempfile.mkdtemp(prefix="autoproc_")`; `--keep-temp` retains it
   (inside `song_dir`). Tool outputs (`*_master.*`, `autoproc_*/`) are gitignored — regenerable.
 - Errors exit via `sys.exit("error: ...")` with a clear message, never a traceback.
