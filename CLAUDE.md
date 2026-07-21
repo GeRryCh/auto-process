@@ -49,6 +49,10 @@ Requires `ffmpeg` + `ffprobe` on PATH (checked at startup). There is no test sui
 by running the tool on `../songs/wild-horses/` (two `.wav`s + an `IMG_*.MOV`) and measuring the output
 with `ffmpeg -af loudnorm=print_format=summary` / `volumedetect`.
 
+**When test-running, always pass `--no-video`** — audio-only WAV output skips the video re-encode/mux
+(much faster) and the mastered `.wav` is all you need to measure loudness/spectrum. Only include the
+video when the change touches video sync/cut/fade/mux itself.
+
 ## Pipeline architecture (order matters)
 
 Everything happens in `main()` (in `src/autoproc/cli.py`); the numbered stages (see that module's
