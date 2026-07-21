@@ -1,0 +1,13 @@
+{
+  "name": "lav2-solo-vocal-warm",
+  "_comment": "Warm variant of lav2-solo-vocal (RODE Lav II, chest-worn omni). Base preset is a clarity curve that scooped vocal body (280 -2.5, 550 -1.5) and pushed presence hard (3.5k +4.5) -> measured warmth 120-300 went -6.2->-7.8 while himid went -16->-11 = thin/forward, worst on phone/laptop speakers. This variant RESTORES fundamental body: adds a low-shelf at 180Hz (fullness that survives small speakers via 200-400Hz harmonics), softens the mud cuts, eases the presence boost. De-ess + air unchanged. Use for a lead vocal that must feel full; keep base preset when the vocal only needs to cut a dense mix.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 80,    "gain_db": 0,    "q": 0.7, "_note": "rumble/handling only; dropped 90->80 to keep more low fundamental for body" },
+    { "type": "low_shelf",  "freq_hz": 180,   "gain_db": 2.5,  "q": 0.7, "_note": "WARMTH: restore fundamental body/chest that the base preset (and dark mix) lacked; 150-300Hz is the fullness that survives phone/laptop speakers. Back off to +1.5 if it muds" },
+    { "type": "peak",       "freq_hz": 280,   "gain_db": -1.0, "q": 1.1, "_note": "softened from -2.5: still tame chest-lav boundary resonance center, but don't gut the body the low-shelf just restored" },
+    { "type": "peak",       "freq_hz": 550,   "gain_db": 0,    "q": 1.2, "_note": "inert (was -1.5): the 550 boxiness cut was thinning the voice; drop it. Set -1 to -1.5 only if boxy/honky" },
+    { "type": "peak",       "freq_hz": 3500,  "gain_db": 3.0,  "q": 1.0, "_note": "presence/intelligibility, eased from +4.5 -> +3 so the vocal is present without the thin/forward harshness the bigger boost caused on small speakers" },
+    { "type": "peak",       "freq_hz": 7000,  "gain_db": -1.0, "q": 3.0, "_note": "de-ess: narrow, unchanged from base; raise/lower 6-9kHz to the offending 'ss'. Set 0 if not spitting" },
+    { "type": "high_shelf", "freq_hz": 11000, "gain_db": 2.0,  "q": 0.7, "_note": "air/breath, unchanged. Lower if it brings up hiss/harshness" }
+  ]
+}
