@@ -28,7 +28,7 @@ def config_slug(args, tracks):
     No network/API call -- always available, used as the --suffix sgpt fallback too."""
     parts = []
     for name, default in (("reverb", 0.0), ("delay", 0.0), ("chorus", 0.0),
-                          ("compress", 0.0), ("exciter", 0.0)):
+                          ("compress", 0.0), ("exciter", 0.0), ("limit", 0.0)):
         v = getattr(args, name)
         if v != default:
             parts.append(f"{name[:3]}{_fmt_num(v)}")

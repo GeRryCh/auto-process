@@ -11,7 +11,7 @@ import sys
 import numpy as np
 import pyloudnorm as pyln
 from pedalboard import (Pedalboard, Compressor, Chorus, Delay, Reverb, Gain,
-                        PeakFilter, HighShelfFilter, LowShelfFilter,
+                        Limiter, PeakFilter, HighShelfFilter, LowShelfFilter,
                         HighpassFilter, LowpassFilter)
 
 from .paths import EQ_PRESET_DIR
@@ -199,6 +199,23 @@ def apply_exciter(audio, sr, amount, hp_hz=3000.0):
     sat = np.tanh(hi * drive) / np.tanh(drive) * ref
     sat = board(sat.astype(np.float32), sr)     # keep only the generated highs
     return (audio + (0.6 * p) * sat).astype(np.float32)
+
+
+def apply_limiter(audio, sr, amount, ceiling_db=-1.0, release_ms=100.0):
+    """Master brickwall limiter with drive — the LOUDNESS/density knob. `amount` percent
+    (0 => bypass) sets how hard the mix is pushed INTO the limiter (0..12 dB pre-gain);
+    the Limiter then holds the true peak at `ceiling_db`. Driving harder crushes the crest
+    factor (peak-to-loudness gap), so the following loudnorm can reach a louder integrated
+    target without clipping — a compressor's makeup gain re-peaks and can't do this.
+
+    NOT gated by --dry (it colours level, not tone, like loudnorm) and runs on the bus as
+    the LAST link of stage 6b, after every creative FX + the exciter, before loudnorm."""
+    if amount <= 0:
+        return audio
+    drive = 12.0 * (amount / 100.0)
+    board = Pedalboard([Gain(gain_db=drive),
+                        Limiter(threshold_db=ceiling_db, release_ms=release_ms)])
+    return board(audio.astype(np.float32), sr)
 
 
 def to_stereo(audio):

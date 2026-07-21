@@ -17,8 +17,8 @@ from .paths import CONFIG_DIR
 # resolve a bare name against configs/ or take a literal path, load JSON, validate,
 # hand back a {dest: value} dict for ap.set_defaults(). Explicit CLI flags still win
 # (they override the injected defaults); config booleans are one-way, like the flags.
-CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "exciter", "lufs", "gain",
-                   "headroom_db", "track_offset", "max_track_offset", "offset",
+CONFIG_NUM_KEYS = ("reverb", "delay", "chorus", "compress", "exciter", "limit", "lufs",
+                   "gain", "headroom_db", "track_offset", "max_track_offset", "offset",
                    "min_score", "fade")
 CONFIG_BOOL_KEYS = ("no_eq", "dry", "no_loudnorm", "no_track_align", "no_sync")
 CONFIG_TIME_KEYS = ("cut_start", "cut_end")

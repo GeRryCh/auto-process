@@ -69,7 +69,7 @@ import soundfile as sf
 
 from .paths import CONFIG_AUTONAME
 from .dsp import (peak_normalize, align_tracks, load_eq_preset, build_chain,
-                  apply_exciter, lufs, to_stereo, slice_pad)
+                  apply_exciter, apply_limiter, lufs, to_stereo, slice_pad)
 from .media import (run, media_duration, video_encode_args, loudnorm_wav,
                     fade_af_vf, find_sync_offset)
 from .config import resolve_config_path, load_config, parse_timecode
@@ -125,6 +125,11 @@ def main():
                          "master bus that GENERATES top-end air/presence (adds highs a "
                          "shelf EQ can't on a dark source that recorded no HF). A config "
                          "tracks[] \"exciter\" knob adds it per channel too. --dry disables it.")
+    ap.add_argument("--limit", type=float, default=0.0,
+                    help="master limiter drive %% — brickwall limiter on the bus (stage 6b, "
+                         "after all FX, before loudnorm) that crushes crest factor so loudnorm "
+                         "can hit a LOUDER target without clipping. The density/loudness lever; "
+                         "0=off. Not disabled by --dry (colours level, not tone).")
     ap.add_argument("--no-eq", action="store_true",
                     help="bypass EQ on every track even if a config sets per-track EQ presets")
 
@@ -431,7 +436,14 @@ def main():
                 region *= 0.99 / epeak
             print(f"global exciter: {g_exc:g}%")
 
-        if cutting or len(gchain) or g_exc > 0:
+        # master limiter: LAST bus link (after all creative FX), the loudness/density
+        # lever. NOT gated by --dry — it shapes level, not tone (like loudnorm below).
+        if args.limit > 0:
+            region = apply_limiter(region, sr_out, args.limit)
+            print(f"master limiter: {args.limit:g}% drive (crest crushed, "
+                  f"-> louder loudnorm target reachable)")
+
+        if cutting or len(gchain) or g_exc > 0 or args.limit > 0:
             master_src = os.path.join(tmp, "master_src.wav")
             sf.write(master_src, region, sr_out, subtype="PCM_24")
         else:
