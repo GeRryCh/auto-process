@@ -5,7 +5,7 @@
     { "type": "highpass",   "freq_hz": 90,    "gain_db": 0,    "q": 0.7, "_note": "higher than a mic'd guitar: soundhole radiates strong boom; rolls off body rumble/handling without gutting the low body" },
     { "type": "peak",       "freq_hz": 180,   "gain_db": -5.0, "q": 1.0, "_note": "tame soundhole boom/bass buildup (the boomy 150-250Hz a close soundhole clip over-captures)" },
     { "type": "peak",       "freq_hz": 450,   "gain_db": -4.0, "q": 1.0, "_note": "reduce low-mid boxiness/'cardboard' (300-500Hz)" },
-    { "type": "peak",       "freq_hz": 4500,  "gain_db": 2.0,  "q": 1.0, "_note": "presence/clarity + pick definition; mic is FLAT here so boost is clean and additive" },
-    { "type": "high_shelf", "freq_hz": 9000,  "gain_db": -2.5, "q": 0.7, "_note": "counter the mic's built-in ~8-12kHz air lift (open-air clip = full, uncompensated); stops strings sounding harsh/zingy/thin. Keep moderate - do not null it" }
+    { "type": "peak",       "freq_hz": 4500,  "gain_db": 4.0,  "q": 1.0, "_note": "presence/clarity + pick definition; mic is FLAT here so boost is clean. himid (2-5kHz) is the band with real captured content, so this boost lands hard (FFT: +5dB) - the efficient place to add brightness on this dark source" },
+    { "type": "high_shelf", "freq_hz": 9000,  "gain_db": 3.0,  "q": 0.7, "_note": "ADD air, do not cut. Measured captures show the datasheet ~8-12kHz air lift is NOT reaching the capsule (off-axis + soundhole placement eats it); real signal is dark above 5kHz. Boost restores string sparkle/openness. Back off if it turns zingy/thin" }
   ]
 }

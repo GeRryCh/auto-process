@@ -5,8 +5,8 @@
     { "type": "highpass",   "freq_hz": 90,    "gain_db": 0,    "q": 0.7, "_note": "remove rumble/handling/mic-cable thump; keeps male + female vocal fundamentals intact" },
     { "type": "peak",       "freq_hz": 280,   "gain_db": -2.5, "q": 1.0, "_note": "cut chest/torso boundary resonance & low-mid mud a chest-worn lav over-captures (200-350Hz)" },
     { "type": "peak",       "freq_hz": 550,   "gain_db": -1.5, "q": 1.2, "_note": "optional: reduce boxiness/nasal honk from off-axis/enclosed placement; set 0 if voice is already open" },
-    { "type": "peak",       "freq_hz": 3500,  "gain_db": 2.5,  "q": 1.0, "_note": "presence/intelligibility - restores clarity lost firing off-axis up the chest; mic is flat here so it's clean" },
-    { "type": "peak",       "freq_hz": 7000,  "gain_db": -2.0, "q": 3.0, "_note": "de-ess: sibilance sits under the mic's air-lift edge; narrow Q; raise/lower 6-9kHz to the offending 'ss'. Set 0 if not spitting" },
-    { "type": "high_shelf", "freq_hz": 11000, "gain_db": -1.5, "q": 0.7, "_note": "DO NOT add air. Worn placement already eats most of the mic's ~10k lift, but a small cut smooths any residual harshness/hiss. Set 0 if it sounds dull - this is the most conditional band" }
+    { "type": "peak",       "freq_hz": 3500,  "gain_db": 4.5,  "q": 1.0, "_note": "presence/intelligibility - restores clarity lost firing off-axis up the chest; mic is flat here. himid is where the source has real content, so this boost lands (FFT-confirmed) - the efficient band for brightness vs boosting dead air above 8kHz" },
+    { "type": "peak",       "freq_hz": 7000,  "gain_db": -1.0, "q": 3.0, "_note": "de-ess: sibilance sits under the mic's air-lift edge; narrow Q; raise/lower 6-9kHz to the offending 'ss'. Gentler now that the source is confirmed dark - less spit to tame. Set 0 if not spitting" },
+    { "type": "high_shelf", "freq_hz": 11000, "gain_db": 2.0,  "q": 0.7, "_note": "ADD air. Measured captures confirm worn/off-axis placement ate the mic's ~10k lift entirely - top is dead above 8kHz. Boost restores breath/openness. Lower if it brings up hiss/harshness" }
   ]
 }
