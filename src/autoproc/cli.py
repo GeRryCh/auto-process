@@ -125,6 +125,11 @@ def main():
                          "master bus that GENERATES top-end air/presence (adds highs a "
                          "shelf EQ can't on a dark source that recorded no HF). A config "
                          "tracks[] \"exciter\" knob adds it per channel too. --dry disables it.")
+    ap.add_argument("--exciter-hz", type=float, default=3000.0,
+                    help="exciter crossover (Hz): only content above this is saturated to "
+                         "GENERATE harmonics. Low (~3000, default) => presence; high (~8000) "
+                         "=> true air. Sets the default for the bus AND per-track exciters; a "
+                         "tracks[] \"exciter_hz\" overrides it per channel.")
     ap.add_argument("--limit", type=float, default=0.0,
                     help="master limiter drive %% — brickwall limiter on the bus (stage 6b, "
                          "after all FX, before loudnorm) that crushes crest factor so loudnorm "
@@ -320,14 +325,15 @@ def main():
             wet = chain(tr["audio"], sr_out) if len(chain) else tr["audio"]
             tr["wet"] = to_stereo(wet)
             exc = knob(spec, "exciter")
+            exc_hz = spec.get("exciter_hz", args.exciter_hz)
             if exc > 0:                        # parallel HF-saturation, per channel
-                tr["wet"] = apply_exciter(tr["wet"], sr_out, exc)
+                tr["wet"] = apply_exciter(tr["wet"], sr_out, exc, hp_hz=exc_hz)
             print(f"  track{tr['idx']}: eq={eq_note} "
                   f"reverb={knob(spec,'reverb'):g} "
                   f"delay={knob(spec,'delay'):g} "
                   f"chorus={knob(spec,'chorus'):g} "
                   f"compress={knob(spec,'compress'):g} "
-                  f"exciter={exc:g}")
+                  f"exciter={exc:g}" + (f"@{exc_hz:g}Hz" if exc > 0 else ""))
 
         # ---- 3: LUFS-match every track to a common working level, then apply per-track balance ----
         WORK_LUFS = -18.0
@@ -441,11 +447,11 @@ def main():
                   f"chorus={g[2]:g} compress={g[3]:g}{eqtag}")
         g_exc = 0.0 if args.dry else args.exciter
         if g_exc > 0:                          # bus exciter: run AFTER the creative FX
-            region = apply_exciter(region, sr_out, g_exc)
+            region = apply_exciter(region, sr_out, g_exc, hp_hz=args.exciter_hz)
             epeak = float(np.max(np.abs(region)))
             if epeak > 0.99:
                 region *= 0.99 / epeak
-            print(f"global exciter: {g_exc:g}%")
+            print(f"global exciter: {g_exc:g}% @ {args.exciter_hz:g}Hz")
 
         # master limiter: LAST bus link (after all creative FX), the loudness/density
         # lever. NOT gated by --dry — it shapes level, not tone (like loudnorm below).

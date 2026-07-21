@@ -57,7 +57,25 @@ then exciter** (excite the already-shaped top), matching the per-track order.
 
 ---
 
-## 2. Exciter is fixed at 3 kHz — makes presence, not air  [HIGH]
+## 2. Exciter crossover exposed — but LOW is right for a dark source  [DONE — insight flipped]
+
+**Shipped:** global `--exciter-hz` (default 3000) + per-track `exciter_hz`, threaded
+into `apply_exciter(hp_hz=...)` for both bus and channel.
+
+**Insight flipped by measurement.** The plan guessed "push crossover HIGH (~8 kHz)
+for air." **Wrong for a dark source.** Clean A/B (no-eq, exciter 80):
+- @8000 Hz: air +0.3 dB (nothing — no signal up there to saturate)
+- @2500 Hz: **presence +3.9, air +4.8, top +5.4 dB**
+
+The exciter makes harmonics from whatever passes its highpass; a dark lav has energy
+only in the **himid (~2–5 kHz)**, whose harmonics land up in presence/air. So keep the
+crossover **LOW (~2500–3000)** — that's where the material is. High crossover excites
+near-silence. The knob still matters (tune per source); the default 3000 is right here.
+Original (wrong-direction) writeup below.
+
+---
+
+### (original) Exciter is fixed at 3 kHz — makes presence, not air  [HIGH]
 
 **Problem:** `apply_exciter(..., hp_hz=3000.0)` highpasses @ 3 kHz before
 saturating. The generated harmonics start at 3 kHz — that is **presence** (3–8 kHz),
