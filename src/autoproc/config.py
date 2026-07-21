@@ -124,7 +124,7 @@ def load_config(path):
         sys.exit(f"error: config {path}: top level must be a JSON object")
 
     valid = (set(CONFIG_NUM_KEYS) | set(CONFIG_BOOL_KEYS) | set(CONFIG_TIME_KEYS)
-             | {"name", "suffix", "tracks"})
+             | {"name", "suffix", "eq", "tracks"})
     out = {}
     tracks = []
     for key, v in data.items():
@@ -144,6 +144,11 @@ def load_config(path):
             if not isinstance(v, str):
                 sys.exit(f"error: config {path}: name must be a string, got {v!r}")
             out["name"] = v
+        elif key == "eq":                    # -> master-bus EQ preset (dest 'eq')
+            if not isinstance(v, str):
+                sys.exit(f"error: config {path}: eq must be an eq-preset name or "
+                         f"path (string), got {v!r}")
+            out["eq"] = v
         elif key in CONFIG_NUM_KEYS:
             out[key] = _cfg_num(path, key, v)
         elif key in CONFIG_BOOL_KEYS:

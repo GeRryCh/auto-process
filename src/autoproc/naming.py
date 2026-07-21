@@ -41,6 +41,8 @@ def config_slug(args, tracks):
             parts.append(f"t{i}eq-{os.path.splitext(os.path.basename(spec['eq']))[0]}")
         if "balance" in spec and spec["balance"] != 100.0:
             parts.append(f"t{i}bal{_fmt_num(spec['balance'])}")
+    if getattr(args, "eq", None):
+        parts.append(f"buseq-{os.path.splitext(os.path.basename(args.eq))[0]}")
     if args.no_eq:
         parts.append("noeq")
     if args.dry:

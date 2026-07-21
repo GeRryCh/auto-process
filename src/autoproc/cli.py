@@ -130,8 +130,14 @@ def main():
                          "after all FX, before loudnorm) that crushes crest factor so loudnorm "
                          "can hit a LOUDER target without clipping. The density/loudness lever; "
                          "0=off. Not disabled by --dry (colours level, not tone).")
+    ap.add_argument("--eq",
+                    help="master-bus EQ preset (eq-presets/ name or path) applied ONCE to the "
+                         "mixed sum at stage 6b — the tonal shaper for the whole mix (e.g. an air "
+                         "high-shelf for height), independent of and stacking with per-track \"eq\". "
+                         "Runs at the HEAD of the bus chain (before compress/exciter/limiter). "
+                         "Bypassed by --no-eq.")
     ap.add_argument("--no-eq", action="store_true",
-                    help="bypass EQ on every track even if a config sets per-track EQ presets")
+                    help="bypass EQ everywhere — every track's per-track preset AND the master-bus --eq")
 
     ap.add_argument("--dry", action="store_true",
                     help="disable ALL creative effects on every track (reverb/delay/chorus/compress); "
@@ -418,16 +424,21 @@ def main():
         # every per-track effect + the cut, but only now (post-sync) so time-based FX
         # (delay/reverb) can't smear the cross-correlation offset; before loudnorm so
         # the target lands on the fully-effected clip. --dry disables all four. ----
+        # Bus EQ (tonal, like per-track EQ) is NOT gated by --dry — only --no-eq.
+        # It rides the HEAD of the bus chain (build_chain prepends eq_filters before
+        # compress), so the whole mix is tonally shaped before the creative FX + limiter.
+        bus_eq = load_eq_preset(args.eq) if (args.eq and not args.no_eq) else ()
         g = (0.0, 0.0, 0.0, 0.0) if args.dry \
             else (args.reverb, args.delay, args.chorus, args.compress)
-        gchain = build_chain(*g)
+        gchain = build_chain(*g, eq_filters=bus_eq)
         if len(gchain):
             region = to_stereo(gchain(region, sr_out))
             gpeak = float(np.max(np.abs(region)))
             if gpeak > 0.99:
                 region *= 0.99 / gpeak
+            eqtag = f" eq={os.path.basename(args.eq)}" if bus_eq else ""
             print(f"global bus FX: reverb={g[0]:g} delay={g[1]:g} "
-                  f"chorus={g[2]:g} compress={g[3]:g}")
+                  f"chorus={g[2]:g} compress={g[3]:g}{eqtag}")
         g_exc = 0.0 if args.dry else args.exciter
         if g_exc > 0:                          # bus exciter: run AFTER the creative FX
             region = apply_exciter(region, sr_out, g_exc)

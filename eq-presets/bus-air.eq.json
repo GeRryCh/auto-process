@@ -1,0 +1,7 @@
+{
+  "_comment": "Master-bus air shelf — gentle top-octave lift on the whole mix for HEIGHT. Broad high-shelf @ 10 kHz +2.5 dB (q 0.7) plus a small 14 kHz +1.5 dB peak for the very top. Tonal, not creative; pairs with the exciter (which GENERATES highs) vs this (which lifts what's there). Bypassed by --no-eq.",
+  "bands": [
+    { "type": "high_shelf", "freq_hz": 10000, "gain_db": 2.5, "q": 0.7 },
+    { "type": "peak", "freq_hz": 14000, "gain_db": 1.5, "q": 1.0 }
+  ]
+}
