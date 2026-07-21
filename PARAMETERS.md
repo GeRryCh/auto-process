@@ -89,8 +89,9 @@ A cut or `fade > 0` forces a video re-encode; neither → `-c:v copy`.
 
 | CLI flag | config key | type | span | default | meaning |
 |----------|-----------|------|------|---------|---------|
-| `--no-eq`        | `no_eq`        | bool | true/false | `false` | bypass EQ on every track (even if a config sets per-track presets) |
-| `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress); level-norm + loudnorm + **EQ** still applied |
+| `--eq NAME`      | `eq`           | str  | eq-preset name/path | none | **master-bus** EQ preset applied ONCE to the mixed sum (stage 6b), at the **head** of the bus chain (before compress/exciter/clip/limit) — the tonal shaper for the whole mix (e.g. an air high-shelf for height), independent of and stacking with per-track `eq`. Bypassed by `--no-eq`. On a **dark** source a shelf only lifts what's there — pair it with `--exciter` (which *generates* the highs) |
+| `--no-eq`        | `no_eq`        | bool | true/false | `false` | bypass EQ everywhere — every track's per-track preset **and** the master-bus `--eq` |
+| `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress); level-norm + loudnorm + **EQ** (per-track and bus) still applied |
 | `--no-loudnorm`  | `no_loudnorm`  | bool | true/false | `false` | skip the LUFS loudness pass (keep raw mix level) |
 
 Config booleans are **one-way**: `true` in a config sets the flag default `True` and the
