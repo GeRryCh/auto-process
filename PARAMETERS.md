@@ -91,6 +91,7 @@ A cut or `fade > 0` forces a video re-encode; neither → `-c:v copy`.
 |----------|-----------|------|------|---------|---------|
 | `--eq NAME`      | `eq`           | str  | eq-preset name/path | none | **master-bus** EQ preset applied ONCE to the mixed sum (stage 6b), at the **head** of the bus chain (before compress/exciter/clip/limit) — the tonal shaper for the whole mix (e.g. an air high-shelf for height), independent of and stacking with per-track `eq`. Bypassed by `--no-eq`. On a **dark** source a shelf only lifts what's there — pair it with `--exciter` (which *generates* the highs) |
 | `--no-eq`        | `no_eq`        | bool | true/false | `false` | bypass EQ everywhere — every track's per-track preset **and** the master-bus `--eq` |
+| `--no-autotune`  | `no_autotune`  | bool | true/false | `false` | bypass vocal pitch-correction on every track (each `tracks[].autotune`). Corrective like EQ → **NOT** turned off by `--dry`, only this flag |
 | `--dry`          | `dry`          | bool | true/false | `false` | disable all creative effects (reverb/delay/chorus/compress); level-norm + loudnorm + **EQ** (per-track and bus) still applied |
 | `--no-loudnorm`  | `no_loudnorm`  | bool | true/false | `false` | skip the LUFS loudness pass (keep raw mix level) |
 
@@ -131,9 +132,27 @@ Unknown keys → error.
 | `exciter`   | float % | 0–100 | `0` | this track's channel harmonic exciter (parallel HF saturation; independent of the global bus `--exciter`, absent → 0). `--dry` disables it |
 | `exciter_hz`| float Hz | any | `--exciter-hz` (3000) | this track's exciter crossover, overriding the global `--exciter-hz` for this channel only. Keep LOW (~2500–3000) on a dark source — high crossovers excite near-silence and make no harmonics |
 | `eq`        | str  | — | none | an `eq-presets/` name (`guitar-lead` → `eq-presets/guitar-lead.eq.json`) or a path; bypassed by `--no-eq` |
+| `autotune`  | object | `{key, scale, strength?, speed?}` | none | slight vocal pitch-correction on this track (stage 2 **head**, before EQ/FX). **Presence of the key turns it on** — there is no amount-of-0 bypass (identity resynthesis is not transparent, so an absent knob skips PSOLA entirely). Corrective like EQ → **NOT** disabled by `--dry`; bypassed globally by `--no-autotune` |
 
 `balance = 100` → same loudness as primary; `50` → −10 dB; `200` → +10 dB. A track's `eq`
 runs **before** the LUFS-match, so EQ boosts/cuts never disturb its `balance`.
+
+### `autotune` object
+
+| field | type | span | default | meaning |
+|-------|------|------|---------|---------|
+| `key`      | str (note) | `C, C#, Db, … B` | **required** | tonic of the scale to snap toward (case-insensitive; `#`/`b` both accepted) |
+| `scale`    | str | `major`, `minor`, `harmonic_minor`, `major_pentatonic`, `minor_pentatonic`, `chromatic` | **required** | allowed pitch classes; each voiced note is pulled to the nearest in-scale note |
+| `strength` | float | 0–1 | `0.5` | **primary lever** — fraction each note is pulled to pitch. `0.2` = subtle (natural, keeps the human wobble), `1.0` = full snap (hard/robotic). For a real vocal, keep low |
+| `speed`    | float | 0–1 | `1.0` | retune glide. `1.0` = instant snap to the corrected note; lower = the pitch **slides** in over the note (`0.7` = gentle glide). Resets across unvoiced gaps |
+
+How it works: `librosa.pyin` tracks F0 over the C2–C6 vocal range → each voiced frame snaps
+to the nearest allowed pitch class → blended toward that by `strength` → PSOLA
+(praat-parselmouth) resynthesizes the shifted pitch. Length-pinned to the input, so a
+head-aligned track stays aligned. Runs **before** the LUFS-match, so any level change from
+resynthesis is auto-absorbed and can't disturb `balance`. Mono is processed directly; stereo
+per channel. Example: `"autotune": {"key": "A", "scale": "minor", "strength": 0.2, "speed": 0.7}`
+— subtle A-minor correction with a gentle glide (the hands-up vocal setting).
 
 ## EQ preset band schema (`eq-presets/*.eq.json`)
 
