@@ -101,9 +101,13 @@ def _cfg_track(path, idx, obj):
             if not isinstance(v, bool):
                 sys.exit(f"error: config {path}: tracks[{idx}].primary must be true/false, got {v!r}")
             spec["primary"] = v
+        elif k == "sync":
+            if not isinstance(v, bool):
+                sys.exit(f"error: config {path}: tracks[{idx}].sync must be true/false, got {v!r}")
+            spec["sync"] = v
         else:
             sys.exit(f"error: config {path}: tracks[{idx}]: unknown key {k!r} "
-                     "(use name|primary|balance|reverb|delay|chorus|compress|exciter|eq)")
+                     "(use name|primary|sync|balance|reverb|delay|chorus|compress|exciter|eq)")
     return spec
 
 

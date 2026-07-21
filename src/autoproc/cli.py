@@ -356,13 +356,27 @@ def main():
         # unaffected by loudnorm, so we sync the pre-loudnorm mix. ----
         offset = 0.0
         if video is not None:
+            # sync source: whole mix by default, or a single track flagged
+            # `"sync": true` in its config spec (e.g. the camera mic caught only
+            # that track — correlating the full mix adds the other tracks as noise).
+            sync_wav = master_wav
+            sync_trs = [tr for tr in tracks if tr["spec"].get("sync")]
+            if len(sync_trs) > 1:
+                sys.exit("error: more than one track marked \"sync\": true "
+                         f"(tracks {[t['idx'] for t in sync_trs]}); pick one")
+            if sync_trs:
+                st = sync_trs[0]
+                sync_wav = os.path.join(tmp, "sync_src.wav")
+                sf.write(sync_wav, st["wet"], sr_out, subtype="PCM_24")
+                print(f"sync source: track{st['idx']} "
+                      f"({os.path.basename(st['path'])}) only")
             if args.no_sync:
                 print("sync: skipped (--no-sync)")
             elif args.offset is not None:
                 offset = args.offset
                 print(f"sync: manual offset {offset:+.3f}s")
             else:
-                offset, score = find_sync_offset(video, master_wav, tmp)
+                offset, score = find_sync_offset(video, sync_wav, tmp)
                 flag = "  [LOW CONFIDENCE]" if score < args.min_score else ""
                 print(f"sync: auto offset {offset:+.3f}s (score {score:.1f}){flag}")
 
