@@ -205,6 +205,9 @@ def main():
                     help="fade-in/out duration in seconds at the output head/tail (video "
                          "to/from black + audio); default 0.75 when cutting, otherwise off; 0=off")
 
+    ap.add_argument("--keep-hdr", action="store_true",
+                    help="preserve source HDR (libx265 + bt2020/HLG) instead of "
+                         "tone-mapping to Rec.709 SDR; SDR is the IG-safe default")
     ap.add_argument("--keep-temp", action="store_true", help="keep intermediate wavs")
     args = ap.parse_args()               # pass 1: learn --config / song_dir
 
@@ -543,16 +546,25 @@ def main():
             print(f"output gain: {args.gain:+.1f} dB")
 
         # ---- 7: final encode (fades on the output clock; output starts at 0) ----
-        vf, af = fade_af_vf(out_dur, fade, args.gain)
+        vfade, af = fade_af_vf(out_dur, fade, args.gain)
         if video is None:
             # audio-only: master_loud is already the cut region (or full master)
             run(["ffmpeg", "-y", "-i", master_loud, *af,
                  "-ar", str(sr_out), "-c:a", "pcm_s24le", out])
             print(f"\nDONE (audio only) -> {out}")
         else:
-            needs_encode = cutting or fade > 0
-            venc = video_encode_args(video) if needs_encode else ["-c:v", "copy"]
-            extra = ["-movflags", "+faststart"] if needs_encode else []
+            venc, vpre = video_encode_args(video, keep_hdr=args.keep_hdr)
+            # tone-mapping (vpre non-empty) requires a re-encode, so it forces the
+            # encode path even with no cut/fade.
+            needs_encode = cutting or fade > 0 or bool(vpre)
+            if needs_encode:
+                vlist = vpre + vfade
+                vf = ["-vf", ",".join(vlist)] if vlist else []
+                if vpre:
+                    print("video: HDR source tone-mapped -> Rec.709 SDR (IG-safe)")
+            else:
+                venc, vf = ["-c:v", "copy"], []
+            extra = ["-movflags", "+faststart"]   # always: IG streams best faststart
             if cutting:
                 # audio is pre-cut (starts at 0); frame-accurate video via INPUT
                 # seek from eff_start, both streams then aligned from output 0.
