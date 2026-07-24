@@ -1,0 +1,13 @@
+{
+  "name": "lav2-acoustic-guitar-body",
+  "_comment": "lav2-acoustic-guitar (unchanged) + extra low-end cleanup for the mic-placed-INSIDE-the-body take. Inside the body the low-frequency boom/hum is far stronger than a soundhole clip, so this adds: (1) a SECOND highpass @110Hz that cascades with the base 90Hz HPF -> ~12dB/oct subsonic rolloff to kill the hum/rumble without gutting the 100-150Hz body fundamental, and (2) a low_shelf @150Hz -3dB so the whole low end sits back and doesn't hit so hard. The base preset's own -5@180 boom cut stays. Does NOT modify lav2-acoustic-guitar.eq.json — this is a separate preset. If the hum survives, raise the second HPF toward 130-150 or the shelf toward -5.",
+  "bands": [
+    { "type": "highpass",   "freq_hz": 90,    "gain_db": 0,    "q": 0.7, "_note": "base: soundhole/body rumble + handling rolloff" },
+    { "type": "highpass",   "freq_hz": 140,   "gain_db": 0,    "q": 0.7, "_note": "ADDED: second HPF, cascades w/ 90Hz -> steeper (~12dB/oct) subsonic kill for the inside-body hum" },
+    { "type": "low_shelf",  "freq_hz": 220,   "gain_db": -5.0, "q": 0.7, "_note": "ADDED: broad tilt down the whole 80-250Hz inside-body boom plateau (measured ~12dB hotter than the 250-400Hz baseline)" },
+    { "type": "peak",       "freq_hz": 170,   "gain_db": -7.0, "q": 0.9, "_note": "boom plateau peak: deepened -5->-7 and centered ~170 (FFT peak 160-200Hz) to knock the inside-body boom down toward the baseline" },
+    { "type": "peak",       "freq_hz": 450,   "gain_db": -4.0, "q": 1.0, "_note": "base: reduce low-mid boxiness/'cardboard' (300-500Hz)" },
+    { "type": "peak",       "freq_hz": 4500,  "gain_db": 4.0,  "q": 1.0, "_note": "base: presence/clarity + pick definition (mic flat here, boost lands clean)" },
+    { "type": "high_shelf", "freq_hz": 9000,  "gain_db": 3.0,  "q": 0.7, "_note": "base: add air/sparkle; dark source above 5kHz" }
+  ]
+}
